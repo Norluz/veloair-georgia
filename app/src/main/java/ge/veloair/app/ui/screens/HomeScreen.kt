@@ -11,7 +11,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -61,7 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +77,9 @@ import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.data.formatGeorgiaTime
 import ge.veloair.app.ui.ActivityMode
 import ge.veloair.app.ui.AirUiState
+import ge.veloair.app.ui.components.AtmosphereMode
+import ge.veloair.app.ui.components.AtmosphericBackdropAnimation
+import ge.veloair.app.ui.components.resolveLiveAtmosphere
 import ge.veloair.app.ui.theme.VeloColors
 
 private fun airVisualBannerColor(level: AqiLevel): Color = when (level) {
@@ -284,6 +285,13 @@ private fun AirVisualHeroCard(
         ),
         label = "pulse_alpha"
     )
+    var animOverride by remember { mutableStateOf(AtmosphereMode.AUTO) }
+    val activeAtmosphere = if (animOverride == AtmosphereMode.AUTO) {
+        resolveLiveAtmosphere(weather, station.overallLevel)
+    } else {
+        animOverride
+    }
+    val isStorm = (weather?.weatherCode ?: 0) in 95..99
 
     Card(
         shape = RoundedCornerShape(26.dp),
@@ -293,24 +301,18 @@ private fun AirVisualHeroCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // PREMIUM LUMINOUS GRADIENT HERO BANNER
+            // PREMIUM LUMINOUS GRADIENT HERO BANNER WITH LIVE WEATHER & AIR ANIMATIONS
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(heroBrush)
             ) {
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.10f),
-                        radius = size.minDimension * 0.65f,
-                        center = Offset(size.width * 0.92f, size.height * 0.12f)
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.06f),
-                        radius = size.minDimension * 0.48f,
-                        center = Offset(size.width * 0.10f, size.height * 0.95f)
-                    )
-                }
+                AtmosphericBackdropAnimation(
+                    mode = activeAtmosphere,
+                    windKmh = weather?.windKmh ?: 12.0,
+                    isStorm = isStorm,
+                    modifier = Modifier.matchParentSize()
+                )
 
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -431,12 +433,31 @@ private fun AirVisualHeroCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.92f)
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "თბილისის დრო (UTC+4)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f)
-                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Surface(
+                                onClick = {
+                                    val cycle = listOf(
+                                        AtmosphereMode.AUTO,
+                                        AtmosphereMode.RAIN,
+                                        AtmosphereMode.WIND,
+                                        AtmosphereMode.BAD_AIR,
+                                        AtmosphereMode.SNOW,
+                                        AtmosphereMode.CLEAR_FRESH
+                                    )
+                                    val nextIdx = (cycle.indexOf(animOverride) + 1) % cycle.size
+                                    animOverride = cycle[nextIdx]
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f))
+                            ) {
+                                Text(
+                                    text = activeAtmosphere.labelKa + if (animOverride == AtmosphereMode.AUTO) " • ავტო" else " • ეფექტი",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
                         }
 
                         Text(

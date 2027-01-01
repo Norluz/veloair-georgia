@@ -101,5 +101,5 @@ jobs:
           else
             gh release create "$TAG" "$APK" \
               --title "ihaeri $TAG" \
-              --notes "ihaeri $TAG: პრემიალური დიზაინი — ლუმინესცენტური გრადიენტული ბარათები, მინის ეფექტი (Glassmorphism), პულსირებადი LIVE ინდიკატორი, ორიგინალური ihaeri ლოგო და FiraGO Regular ფონტი!"
+              --notes "ihaeri $TAG: ცოცხალი ატმოსფერული ანიმაციები (წვიმა, ქარი, თოვლი, ცუდი ჰაერი/სმოგი და სუფთა ჰაერის ნაწილაკები) + პრემიალური დიზაინი, ორიგინალური ლოგო და FiraGO Regular ფონტი!"
           fi
