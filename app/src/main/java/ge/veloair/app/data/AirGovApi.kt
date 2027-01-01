@@ -121,12 +121,8 @@ class AirGovApi {
             val addressKaRaw = obj.optString("address", "").trim()
             val addressEnRaw = obj.optString("address_en", "").trim()
 
-            val cityKa = resolveCityKa(settlementRaw, addressKaRaw, addressEnRaw, municipalityId)
-            val addressKa = when {
-                addressKaRaw.isNotBlank() && addressKaRaw != "null" -> addressKaRaw
-                addressEnRaw.isNotBlank() && addressEnRaw != "null" -> addressEnRaw
-                else -> "$cityKa ($code)"
-            }
+            val cityKa = resolveCityKa(code, settlementRaw, addressKaRaw, addressEnRaw, municipalityId)
+            val addressKa = resolveReadableAddressKa(code, cityKa, addressKaRaw, addressEnRaw)
 
             val equipArr = obj.optJSONArray("stationequipment_set") ?: JSONArray()
             val pollutants = LinkedHashMap<PollutantType, PollutantReading>()
@@ -211,17 +207,30 @@ class AirGovApi {
     }
 
     private fun resolveCityKa(
+        code: String,
         settlement: String,
         addressKa: String,
         addressEn: String,
         municipalityId: Int
     ): String {
-        if (settlement.isNotBlank() && settlement != "null" && settlement.any { it in '\u10A0'..'\u10FF' }) {
-            return settlement
+        val codeUp = code.uppercase()
+        if (codeUp in setOf("TSRT", "KZBG", "VRKT", "ORN01", "VERE") || codeUp.startsWith("TB") || municipalityId == 51) {
+            return "თბილისი"
         }
-        val combined = "$settlement $addressKa $addressEn".lowercase()
+
+        val cleanedSettlement = settlement
+            .replace("ქ.", "")
+            .replace("ქალაქი", "")
+            .replace("დაბა", "")
+            .replace("სოფ.", "")
+            .trim()
+
+        val combined = "$cleanedSettlement $addressKa $addressEn".lowercase()
         return when {
-            municipalityId == 51 || combined.contains("თბილის") || combined.contains("tbilisi") -> "თბილისი"
+            combined.contains("თბილის") || combined.contains("tbilisi") ||
+                combined.contains("წერეთლ") || combined.contains("ყაზბეგ") ||
+                combined.contains("ვარკეთილ") || combined.contains("გელოვან") ||
+                combined.contains("კოსტავა") -> "თბილისი"
             combined.contains("ბათუმ") || combined.contains("batumi") -> "ბათუმი"
             combined.contains("ქუთაის") || combined.contains("kutaisi") -> "ქუთაისი"
             combined.contains("რუსთავ") || combined.contains("rustavi") -> "რუსთავი"
@@ -237,8 +246,30 @@ class AirGovApi {
             combined.contains("კასპ") || combined.contains("kaspi") -> "კასპი"
             combined.contains("მცხეთ") || combined.contains("mtskheta") -> "მცხეთა"
             combined.contains("აბასთუმან") || combined.contains("abastumani") -> "აბასთუმანი"
-            settlement.isNotBlank() && settlement != "null" -> settlement
+            cleanedSettlement.isNotBlank() && cleanedSettlement != "null" -> cleanedSettlement
             else -> "საქართველო"
+        }
+    }
+
+    private fun resolveReadableAddressKa(
+        code: String,
+        cityKa: String,
+        addressKa: String,
+        addressEn: String
+    ): String {
+        val knownTbilisi = when (code.uppercase()) {
+            "TSRT" -> "წერეთლის გამზ. №105 (დიდუბე)"
+            "KZBG" -> "ყაზბეგის გამზ. • გოძიაშვილის ბაღი (საბურთალო)"
+            "VRKT" -> "ვარკეთილი 3, IIIა მ/რ"
+            "ORN01" -> "მარშალ გელოვანის გამზ. №34 (დიღომი)"
+            "VERE" -> "მ. კოსტავას ქ. №31 (ვერა)"
+            else -> null
+        }
+        if (knownTbilisi != null) return knownTbilisi
+        return when {
+            addressKa.isNotBlank() && addressKa != "null" -> addressKa
+            addressEn.isNotBlank() && addressEn != "null" -> addressEn
+            else -> "$cityKa ($code)"
         }
     }
 }

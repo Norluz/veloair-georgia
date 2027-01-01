@@ -136,10 +136,12 @@ data class AirUiState(
     }
 
     val mostPollutedNow: List<StationData> by lazy {
-        val pool = filteredStations.filter { it.cycling.score > 0 }.ifEmpty {
-            stations.filter { it.cycling.score > 0 }
+        val officialInCity = stations.filter {
+            (selectedCity == "ყველა" || selectedCity == "ჩემი ლოკაცია" || it.cityKa == selectedCity) &&
+                it.cycling.score > 0
         }
-        pool.sortedBy { it.cycling.score }.take(3)
+        val pool = if (officialInCity.size >= 2) officialInCity else stations.filter { it.cycling.score > 0 }
+        pool.sortedBy { it.cycling.score }.take(4)
     }
 }
 
