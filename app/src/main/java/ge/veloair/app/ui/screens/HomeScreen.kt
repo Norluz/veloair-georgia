@@ -798,7 +798,7 @@ private fun LiveCrowdRadarCard(
                     style = MaterialTheme.typography.titleSmall,
                     color = VeloColors.TextPrimary
                 )
-                if (crowd.isFirebaseLive) {
+                if (crowd.isLiveConnected) {
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = VeloColors.AccentTeal.copy(alpha = 0.2f)

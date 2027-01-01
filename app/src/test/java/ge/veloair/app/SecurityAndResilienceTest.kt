@@ -94,11 +94,9 @@ class SecurityAndResilienceTest {
     }
 
     @Test
-    fun firebaseRtdbUrlValidationBlocksUntrustedHosts() {
-        assertTrue(LiveCrowdRadar.isValidFirebaseRtdbUrl("https://ihaeri-default-rtdb.europe-west1.firebasedatabase.app"))
-        assertTrue(LiveCrowdRadar.isValidFirebaseRtdbUrl("https://ihaeri.firebaseio.com"))
-        assertFalse(LiveCrowdRadar.isValidFirebaseRtdbUrl("http://ihaeri.firebaseio.com"))
-        assertFalse(LiveCrowdRadar.isValidFirebaseRtdbUrl("https://evil.example.com/firebaseio.com"))
+    fun crowdEstimatorAndEmojiHelperWorkCleanly() {
+        val level = LiveCrowdRadar.estimateUrbanBusyness(null, null, 0)
+        assertTrue(level.labelKa.isNotBlank())
         assertTrue(EmojiHelper.weatherEmoji(0).isNotBlank())
     }
 }

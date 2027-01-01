@@ -95,8 +95,7 @@ data class AirUiState(
     val userLatLon: Pair<Double, Double>? = null,
     val userLocationStation: StationData? = null,
     val liveUserActivity: LiveUserActivity = LiveUserActivity.NONE,
-    val crowdSummary: LiveCrowdSummary? = null,
-    val firebaseDbUrl: String = ""
+    val crowdSummary: LiveCrowdSummary? = null
 ) {
     val cities: List<String> by lazy {
         val official = stations.map { it.cityKa }.distinct().sortedWith(
@@ -155,8 +154,7 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         AirUiState(
             selectedCity = alertPrefs.getSelectedCity(),
             alertSettings = alertPrefs.loadSettings(),
-            userProfile = profileStore.load(),
-            firebaseDbUrl = LiveCrowdRadar.getFirebaseDbUrl(application)
+            userProfile = profileStore.load()
         )
     )
     val uiState: StateFlow<AirUiState> = _uiState.asStateFlow()
@@ -337,15 +335,6 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
             )
             _uiState.update { it.copy(crowdSummary = crowd) }
         }
-    }
-
-    fun saveFirebaseDbUrl(url: String): Boolean {
-        val ok = LiveCrowdRadar.saveFirebaseDbUrl(getApplication(), url)
-        if (ok) {
-            _uiState.update { it.copy(firebaseDbUrl = LiveCrowdRadar.getFirebaseDbUrl(getApplication())) }
-            _uiState.value.selectedStation?.let { fetchWeatherAndCheckAlerts(it) }
-        }
-        return ok
     }
 
     fun dismissAlertPopup() {

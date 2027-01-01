@@ -7,7 +7,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.net.URI
 import java.time.DayOfWeek
 import java.util.UUID
 
@@ -32,50 +31,22 @@ data class LiveCrowdSummary(
     val activeWalkers: Int,
     val level: CrowdLevel,
     val descriptionKa: String,
-    val isFirebaseLive: Boolean
+    val isLiveConnected: Boolean
 )
 
 object LiveCrowdRadar {
 
-    private const val PREFS_NAME = "ihaeri_crowd_v1"
+    private const val PREFS_NAME = "ihaeri_crowd_v2"
     private const val KEY_ANON_ID = "anon_device_id"
-    private const val KEY_FIREBASE_URL = "firebase_rtdb_url"
-    private const val PRESENCE_TTL_MS = 20L * 60L * 1000L // 20 minutes
+    private const val RELAY_TOPIC_URL = "https://ntfy.sh/ihaeri-ge-live-radar-v2"
 
     fun getOrCreateAnonId(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val existing = prefs.getString(KEY_ANON_ID, null)
         if (!existing.isNullOrBlank()) return existing
-        val created = "u_" + UUID.randomUUID().toString().replace("-", "").take(12)
+        val created = "u_" + UUID.randomUUID().toString().replace("-", "").take(10)
         prefs.edit().putString(KEY_ANON_ID, created).apply()
         return created
-    }
-
-    fun getFirebaseDbUrl(context: Context): String {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_FIREBASE_URL, "")?.trim().orEmpty()
-    }
-
-    fun saveFirebaseDbUrl(context: Context, rawUrl: String): Boolean {
-        val cleaned = rawUrl.trim().trimEnd('/')
-        if (cleaned.isEmpty()) {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().remove(KEY_FIREBASE_URL).apply()
-            return true
-        }
-        if (!isValidFirebaseRtdbUrl(cleaned)) return false
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putString(KEY_FIREBASE_URL, cleaned).apply()
-        return true
-    }
-
-    fun isValidFirebaseRtdbUrl(url: String): Boolean {
-        return runCatching {
-            val uri = URI(url)
-            val host = uri.host?.lowercase().orEmpty()
-            uri.scheme.equals("https", ignoreCase = true) &&
-                (host.endsWith(".firebaseio.com") || host.endsWith(".firebasedatabase.app"))
-        }.getOrDefault(false)
     }
 
     suspend fun publishPresence(
@@ -85,38 +56,24 @@ object LiveCrowdRadar {
         lat: Double,
         lon: Double
     ): Boolean = withContext(Dispatchers.IO) {
-        val baseUrl = getFirebaseDbUrl(context)
-        if (!isValidFirebaseRtdbUrl(baseUrl) || !SafeHttpClient.isValidGeoCoord(lat, lon)) {
-            return@withContext false
-        }
         val anonId = getOrCreateAnonId(context)
-        val url = "$baseUrl/presence/$anonId.json"
+        val payload = JSONObject().apply {
+            put("id", anonId)
+            put("act", activity.code)
+            put("city", SafeHttpClient.sanitizeInput(cityKa, 36))
+            if (SafeHttpClient.isValidGeoCoord(lat, lon)) {
+                put("lat", Math.round(lat * 200.0) / 200.0)
+                put("lon", Math.round(lon * 200.0) / 200.0)
+            }
+        }.toString()
 
         runCatching {
-            if (activity == LiveUserActivity.NONE) {
-                val delReq = Request.Builder()
-                    .url(url)
-                    .delete()
-                    .header("User-Agent", "ihaeri/2.0 (Android)")
-                    .build()
-                SafeHttpClient.apiClient.newCall(delReq).execute().use { it.isSuccessful }
-            } else {
-                val payload = JSONObject().apply {
-                    put("activity", activity.code)
-                    put("city", SafeHttpClient.sanitizeInput(cityKa, 40))
-                    // Round coordinates to ~300m grid for strict user privacy!
-                    put("lat", Math.round(lat * 300.0) / 300.0)
-                    put("lon", Math.round(lon * 300.0) / 300.0)
-                    put("ts", System.currentTimeMillis())
-                }.toString()
-
-                val putReq = Request.Builder()
-                    .url(url)
-                    .put(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .header("User-Agent", "ihaeri/2.0 (Android)")
-                    .build()
-                SafeHttpClient.apiClient.newCall(putReq).execute().use { it.isSuccessful }
-            }
+            val req = Request.Builder()
+                .url(RELAY_TOPIC_URL)
+                .post(payload.toRequestBody("text/plain; charset=utf-8".toMediaType()))
+                .header("User-Agent", "ihaeri/2.1 (Android)")
+                .build()
+            SafeHttpClient.apiClient.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
     }
 
@@ -127,58 +84,61 @@ object LiveCrowdRadar {
         weather: WeatherSnapshot?,
         localActivity: LiveUserActivity
     ): LiveCrowdSummary = withContext(Dispatchers.IO) {
-        val baseUrl = getFirebaseDbUrl(context)
-        var liveCyclists = 0
-        var liveWalkers = 0
-        var firebaseConnected = false
+        val latestByDevice = LinkedHashMap<String, Pair<String, String>>() // id -> (act, city)
+        var relayOnline = false
 
-        if (isValidFirebaseRtdbUrl(baseUrl)) {
-            val nowMs = System.currentTimeMillis()
-            runCatching {
-                val body = SafeHttpClient.executeBoundedGet(
-                    url = "$baseUrl/presence.json",
-                    userAgent = "ihaeri/2.0 (Android)"
-                )
-                if (body.trim() != "null" && body.trim().startsWith("{")) {
-                    val root = JSONObject(body)
-                    val keys = root.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        val item = root.optJSONObject(k) ?: continue
-                        val ts = item.optLong("ts", 0L)
-                        if (nowMs - ts > PRESENCE_TTL_MS) continue
-                        val c = item.optString("city", "")
-                        if (cityKa == "ყველა" || cityKa == "ჩემი ლოკაცია" || c.equals(cityKa, ignoreCase = true)) {
-                            when (item.optString("activity", "")) {
-                                "cycling" -> liveCyclists++
-                                "walking" -> liveWalkers++
-                            }
-                        }
-                    }
-                    firebaseConnected = true
-                } else if (body.trim() == "null") {
-                    firebaseConnected = true
+        runCatching {
+            val rawLines = SafeHttpClient.executeBoundedGet(
+                url = "$RELAY_TOPIC_URL/json?poll=1&since=20m",
+                userAgent = "ihaeri/2.1 (Android)",
+                maxBytes = 512L * 1024L
+            )
+            relayOnline = true
+            rawLines.lineSequence().forEach { line ->
+                val trimmed = line.trim()
+                if (!trimmed.startsWith("{")) return@forEach
+                val envelope = runCatching { JSONObject(trimmed) }.getOrNull() ?: return@forEach
+                if (envelope.optString("event") != "message") return@forEach
+                val msg = envelope.optString("message", "").trim()
+                if (!msg.startsWith("{")) return@forEach
+                val data = runCatching { JSONObject(msg) }.getOrNull() ?: return@forEach
+                val id = data.optString("id", "").take(24)
+                val act = data.optString("act", "none")
+                val c = data.optString("city", "")
+                if (id.isNotBlank()) {
+                    latestByDevice[id] = act to c
                 }
             }
         }
 
-        if (!firebaseConnected) {
-            if (localActivity == LiveUserActivity.CYCLING) liveCyclists += 1
-            if (localActivity == LiveUserActivity.WALKING) liveWalkers += 1
+        // Ensure local device's own chosen activity is reflected immediately
+        val myId = getOrCreateAnonId(context)
+        latestByDevice[myId] = localActivity.code to cityKa
+
+        var liveCyclists = 0
+        var liveWalkers = 0
+        for ((_, pair) in latestByDevice) {
+            val (act, c) = pair
+            val cityMatch = cityKa == "ყველა" || cityKa == "ჩემი ლოკაცია" || c.equals(cityKa, ignoreCase = true)
+            if (!cityMatch) continue
+            when (act) {
+                "cycling" -> liveCyclists++
+                "walking" -> liveWalkers++
+            }
         }
 
         val estimatedLevel = estimateUrbanBusyness(station, weather, liveCyclists + liveWalkers)
-        val desc = if (firebaseConnected) {
-            "⚡ Firebase ლაივ: $liveCyclists ველოსიპედისტი 🚲 • $liveWalkers ფეხით 🚶 ($cityKa)"
+        val hour = nowGeorgia().hour
+        val timeNote = when (hour) {
+            in 8..10 -> "დილის პიკი"
+            in 17..20 -> "საღამოს პიკი"
+            in 12..16 -> "დღის აქტივობა"
+            else -> "მშვიდი საათები"
+        }
+        val desc = if (liveCyclists + liveWalkers > 0) {
+            "⚡ ლაივ: $liveCyclists ველო 🚲 • $liveWalkers ფეხით 🚶 | ${estimatedLevel.labelKa} ($timeNote)"
         } else {
-            val hour = nowGeorgia().hour
-            val timeNote = when (hour) {
-                in 8..10 -> "დილის პიკის საათი"
-                in 17..20 -> "საღამოს სეირნობისა და მოძრაობის პიკი"
-                in 12..16 -> "დღის აქტიური მონაკვეთი"
-                else -> "მშვიდი საათები"
-            }
-            "${estimatedLevel.labelKa} ($timeNote • NO₂ და ამინდის მიხედვით)"
+            "${estimatedLevel.labelKa} ($timeNote • NO₂ ტრაფიკი და ამინდი)"
         }
 
         LiveCrowdSummary(
@@ -186,7 +146,7 @@ object LiveCrowdRadar {
             activeWalkers = liveWalkers,
             level = estimatedLevel,
             descriptionKa = desc,
-            isFirebaseLive = firebaseConnected
+            isLiveConnected = relayOnline
         )
     }
 
