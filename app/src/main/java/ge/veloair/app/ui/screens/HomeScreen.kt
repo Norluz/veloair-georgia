@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Terrain
@@ -113,6 +114,7 @@ fun HomeScreen(
     onSetLiveActivity: (LiveUserActivity) -> Unit,
     onOpenDetails: (StationData) -> Unit,
     onOpenClimbs: () -> Unit,
+    onRefreshMyLocation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val station = state.selectedStation
@@ -170,7 +172,8 @@ fun HomeScreen(
                         liveClockFlow = liveClockFlow,
                         isFavorite = station.code in state.userProfile.favoriteStationCodes,
                         onToggleFavorite = { onToggleFavorite(station.code) },
-                        onOpenDetails = { onOpenDetails(station) }
+                        onOpenDetails = { onOpenDetails(station) },
+                        onRefreshMyLocation = onRefreshMyLocation
                     )
                 }
 
@@ -258,7 +261,8 @@ private fun AirVisualHeroCard(
     liveClockFlow: StateFlow<String>,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
-    onOpenDetails: () -> Unit
+    onOpenDetails: () -> Unit,
+    onRefreshMyLocation: () -> Unit
 ) {
     val heroBrush = premiumHeroGradient(station.overallLevel)
     val score = station.cycling.score
@@ -326,6 +330,7 @@ private fun AirVisualHeroCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
+                            onClick = onRefreshMyLocation,
                             shape = RoundedCornerShape(50),
                             color = Color.White.copy(alpha = 0.16f),
                             border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
@@ -336,8 +341,8 @@ private fun AirVisualHeroCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.LocationOn,
-                                    contentDescription = null,
+                                    imageVector = if (station.code == "GPS") Icons.Rounded.MyLocation else Icons.Rounded.LocationOn,
+                                    contentDescription = "ჩემი ლოკაცია",
                                     tint = Color.White,
                                     modifier = Modifier.size(14.dp)
                                 )

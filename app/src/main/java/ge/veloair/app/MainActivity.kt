@@ -147,8 +147,6 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
         if (!DeviceLocationHelper.hasLocationPermission(context)) {
             toRequest.add(Manifest.permission.ACCESS_FINE_LOCATION)
             toRequest.add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        } else {
-            vm.refreshUserLocation(switchToMyLocation = false)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !VeloNotificationHelper.hasNotificationPermission(context)
@@ -439,6 +437,18 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     onSetLiveActivity = vm::setLiveUserActivity,
                                     onOpenDetails = vm::openStationDetails,
                                     onOpenClimbs = { vm.selectTab(AppTab.CLIMBS) },
+                                    onRefreshMyLocation = {
+                                        if (DeviceLocationHelper.hasLocationPermission(context)) {
+                                            vm.refreshUserLocation(switchToMyLocation = true)
+                                        } else {
+                                            multiPermissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                                )
+                                            )
+                                        }
+                                    },
                                     modifier = contentModifier
                                 )
 

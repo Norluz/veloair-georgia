@@ -38,12 +38,15 @@ object DeviceLocationHelper {
         if (!hasLocationPermission(context)) return null
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
 
-        // 1. Check recent last-known location across providers for instant response
-        val providers = listOf(
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER
-        )
+        // 1. Check recent last-known location across providers (FUSED first on Android 12+)
+        val providers = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
         var bestLast: Location? = null
         for (p in providers) {
             val loc = runCatching { lm.getLastKnownLocation(p) }.getOrNull() ?: continue
@@ -52,21 +55,27 @@ object DeviceLocationHelper {
                 bestLast = loc
             }
         }
-        if (bestLast != null && (System.currentTimeMillis() - bestLast.time) < 15 * 60 * 1000L) {
+        if (bestLast != null && (System.currentTimeMillis() - bestLast.time) < 2 * 60 * 1000L) {
             return bestLast.latitude to bestLast.longitude
         }
 
-        // 2. Request fresh single location fix (modern API 30+ on Android 11+, legacy fallback below)
-        val activeProvider = when {
-            runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false) ->
-                LocationManager.NETWORK_PROVIDER
-            runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) ->
-                LocationManager.GPS_PROVIDER
-            else -> null
+        // 2. Request fresh single location fix across enabled providers in priority order
+        val liveProviders = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+            ) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            if (runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+                add(LocationManager.NETWORK_PROVIDER)
+            }
+            if (runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+                add(LocationManager.GPS_PROVIDER)
+            }
         }
 
-        if (activeProvider != null) {
-            val fresh = withTimeoutOrNull(6000L) {
+        for (activeProvider in liveProviders) {
+            val fresh = withTimeoutOrNull(4500L) {
                 suspendCancellableCoroutine<Pair<Double, Double>?> { cont ->
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         val signal = CancellationSignal()

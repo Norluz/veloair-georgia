@@ -170,10 +170,22 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     val liveClockKa: StateFlow<String> = _liveClockKa.asStateFlow()
 
     private val isAppInForeground = MutableStateFlow(true)
+    private var userManuallyPickedCity = false
     private var stationsJob: Job? = null
     private var weatherJob: Job? = null
     private var locationJob: Job? = null
     private var detailsJob: Job? = null
+
+    private fun pickNearestOrBestCode(pool: List<StationData>, userLatLon: Pair<Double, Double>?): String? {
+        if (pool.isEmpty()) return null
+        return if (userLatLon != null) {
+            pool.minByOrNull {
+                AirInterpolator.haversineKm(userLatLon.first, userLatLon.second, it.lat, it.lon)
+            }?.code
+        } else {
+            pool.maxByOrNull { it.cycling.score }?.code
+        }
+    }
 
     init {
         VeloNotificationHelper.ensureChannel(application)
@@ -234,16 +246,21 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { current ->
                     val hasTbilisi = stations.any { it.cityKa == "თბილისი" }
                     val city = when {
+                        current.selectedCity == "ჩემი ლოკაცია" -> "ჩემი ლოკაცია"
                         current.selectedCity == "ყველა" -> "ყველა"
                         stations.any { it.cityKa == current.selectedCity } -> current.selectedCity
                         GeorgianCities.findByName(current.selectedCity) != null -> current.selectedCity
                         hasTbilisi -> "თბილისი"
                         else -> "ყველა"
                     }
-                    val officialPool = if (city == "ყველა") stations else stations.filter { it.cityKa == city }
-                    val chosenCode = current.selectedStationCode?.takeIf { code ->
-                        officialPool.any { it.code == code }
-                    } ?: officialPool.maxByOrNull { it.cycling.score }?.code ?: "EST"
+                    val chosenCode = if (city == "ჩემი ლოკაცია") {
+                        "GPS"
+                    } else {
+                        val officialPool = if (city == "ყველა") stations else stations.filter { it.cityKa == city }
+                        current.selectedStationCode?.takeIf { code ->
+                            officialPool.any { it.code == code }
+                        } ?: pickNearestOrBestCode(officialPool, current.userLatLon) ?: "EST"
+                    }
 
                     current.copy(
                         isLoading = false,
@@ -256,7 +273,9 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _uiState.value.selectedStation?.let { fetchWeatherAndCheckAlerts(it) }
                 if (DeviceLocationHelper.hasLocationPermission(getApplication())) {
-                    refreshUserLocation(switchToMyLocation = _uiState.value.selectedCity == "ჩემი ლოკაცია" || _uiState.value.userLatLon == null)
+                    refreshUserLocation(
+                        switchToMyLocation = !userManuallyPickedCity || _uiState.value.selectedCity == "ჩემი ლოკაცია"
+                    )
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -280,19 +299,23 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectCity(city: String) {
         if (city == "ჩემი ლოკაცია") {
+            userManuallyPickedCity = false
+            alertPrefs.saveSelectedCity("ჩემი ლოკაცია")
             refreshUserLocation(switchToMyLocation = true)
             return
         }
+        userManuallyPickedCity = true
         alertPrefs.saveSelectedCity(city)
         _uiState.update { current ->
             val officialPool = if (city == "ყველა") current.stations else current.stations.filter { it.cityKa == city }
-            val bestCode = officialPool.maxByOrNull { it.cycling.score }?.code ?: "EST"
+            val bestCode = pickNearestOrBestCode(officialPool, current.userLatLon) ?: "EST"
             current.copy(selectedCity = city, selectedStationCode = bestCode)
         }
         _uiState.value.selectedStation?.let { fetchWeatherAndCheckAlerts(it) }
     }
 
     fun selectStation(station: StationData) {
+        userManuallyPickedCity = true
         _uiState.update {
             it.copy(
                 selectedCity = if (it.selectedCity == "ყველა") "ყველა" else station.cityKa,
@@ -463,7 +486,10 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         locationJob = viewModelScope.launch {
             val coords = DeviceLocationHelper.getCurrentLocation(getApplication()) ?: return@launch
             val (lat, lon) = coords
+            _uiState.update { current -> current.copy(userLatLon = coords) }
             val stations = _uiState.value.stations
+            if (stations.isEmpty()) return@launch
+
             val est = AirInterpolator.estimateForPoint(
                 lat = lat,
                 lon = lon,
@@ -473,9 +499,10 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
             val resolvedAddress = PlaceGeocoder.reverseGeocodeKa(lat, lon)
             val gpsStation = if (est != null) {
                 val lastUpdated = est.estimatedPollutants.values.mapNotNull { it.latestTimestamp }.maxOrNull()
-                val addrLine = buildString {
-                    if (!resolvedAddress.isNullOrBlank()) append("$resolvedAddress • ")
-                    append("უახლოესი: ${est.nearestStationName} (${String.format("%.1f", est.nearestStationDistanceKm)} კმ)")
+                val addrLine = if (!resolvedAddress.isNullOrBlank()) {
+                    resolvedAddress
+                } else {
+                    "ჩემი ლოკაცია • ${est.nearestStationName}"
                 }
                 StationData(
                     id = -9999,
@@ -496,16 +523,24 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
 
+            val shouldSwitch = gpsStation != null && (
+                switchToMyLocation || (!userManuallyPickedCity && _uiState.value.selectedCity != "ჩემი ლოკაცია")
+            )
+
+            if (shouldSwitch) {
+                alertPrefs.saveSelectedCity("ჩემი ლოკაცია")
+            }
+
             _uiState.update { current ->
                 current.copy(
                     userLatLon = coords,
                     userLocationStation = gpsStation ?: current.userLocationStation,
-                    selectedCity = if (switchToMyLocation && gpsStation != null) "ჩემი ლოკაცია" else current.selectedCity,
-                    selectedStationCode = if (switchToMyLocation && gpsStation != null) "GPS" else current.selectedStationCode
+                    selectedCity = if (shouldSwitch) "ჩემი ლოკაცია" else current.selectedCity,
+                    selectedStationCode = if (shouldSwitch) "GPS" else current.selectedStationCode
                 )
             }
 
-            if (gpsStation != null && switchToMyLocation) {
+            if (gpsStation != null && shouldSwitch) {
                 fetchWeatherAndCheckAlerts(gpsStation)
             }
         }
