@@ -292,7 +292,7 @@ fun MapScreen(
                     mapView.invalidate()
                 }
 
-                val overlayKey = "${state.stations.size}|${state.mapFilterPollutant?.name}|$showClimbsOverlay|$showParksOverlay|${tappedPointEstimate?.lat}|${tappedPointEstimate?.lon}|${tappedPointEstimate?.labelKa}|${state.userLatLon}|${activeRoute?.toLat}|${activeRoute?.toLon}|${activeRoute?.mode?.name}"
+                val overlayKey = "${state.stations.size}|${state.mapFilterPollutant?.name}|$showClimbsOverlay|$showParksOverlay|${tappedPointEstimate?.lat}|${tappedPointEstimate?.lon}|${tappedPointEstimate?.labelKa}|${state.userLatLon}|${state.activityMode.name}|${activeRoute?.toLat}|${activeRoute?.toLon}|${activeRoute?.mode?.name}"
                 if (overlayKey == lastOverlayKey) return@AndroidView
                 lastOverlayKey = overlayKey
 
@@ -441,18 +441,19 @@ fun MapScreen(
                     mapView.overlays.add(marker)
                 }
 
-                // User's live GPS blue dot marker
+                // User's live GPS emoji marker
                 val gps = state.userLatLon
                 if (gps != null) {
+                    val myEmoji = if (state.activityMode == ge.veloair.app.ui.ActivityMode.WALKING) "🚶" else "🚴"
                     val gpsMarker = Marker(mapView).apply {
                         position = GeoPoint(gps.first, gps.second)
                         title = "ჩემი ლოკაცია"
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         icon = createAqiMarkerDrawable(
                             context = context,
-                            fillColor = android.graphics.Color.parseColor("#38BDF8"),
+                            fillColor = android.graphics.Color.parseColor("#0F172A"),
                             textColor = android.graphics.Color.WHITE,
-                            label = "მე",
+                            label = myEmoji,
                             isCustomPin = true
                         )
                     }
@@ -1157,11 +1158,12 @@ private fun createAqiMarkerDrawable(
         color = fillColor
         style = Paint.Style.FILL
     }
+    val isEmoji = label.any { Character.getType(it) == Character.SURROGATE.toInt() || it.code > 0x2600 }
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = textColor
-        textSize = (if (isCustomPin) 11f else 11.5f) * density
+        textSize = (if (isEmoji) 18f else if (isCustomPin) 11f else 11.5f) * density
         textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
+        isFakeBoldText = !isEmoji
     }
 
     canvas.drawCircle(cx, cy, radius + 2.5f * density, borderPaint)
