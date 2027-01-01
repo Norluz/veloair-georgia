@@ -51,31 +51,31 @@ private val VeloLightScheme = lightColorScheme(
 private val VeloTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = NotoSansGeorgian,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.Normal,
         fontSize = 32.sp,
         lineHeight = 40.sp
     ),
     headlineMedium = TextStyle(
         fontFamily = NotoSansGeorgian,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.Normal,
         fontSize = 22.sp,
         lineHeight = 30.sp
     ),
     headlineSmall = TextStyle(
         fontFamily = NotoSansGeorgian,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Normal,
         fontSize = 18.sp,
         lineHeight = 25.sp
     ),
     titleMedium = TextStyle(
         fontFamily = NotoSansGeorgian,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
         lineHeight = 22.sp
     ),
     titleSmall = TextStyle(
         fontFamily = NotoSansGeorgian,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
@@ -99,19 +99,19 @@ private val VeloTypography = Typography(
     ),
     labelLarge = TextStyle(
         fontFamily = NotoSansGeorgian,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
         fontFamily = NotoSansGeorgian,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Normal,
         fontSize = 11.5.sp,
         lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
         fontFamily = NotoSansGeorgian,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Normal,
         fontSize = 10.5.sp,
         lineHeight = 14.sp
     )

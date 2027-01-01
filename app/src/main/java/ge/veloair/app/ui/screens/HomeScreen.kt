@@ -144,6 +144,7 @@ fun HomeScreen(
                     AirVisualHeroCard(
                         station = station,
                         weather = state.weather,
+                        liveClockKa = state.liveClockKa,
                         isFavorite = station.code in state.userProfile.favoriteStationCodes,
                         onToggleFavorite = { onToggleFavorite(station.code) },
                         onOpenDetails = { onOpenDetails(station) }
@@ -231,6 +232,7 @@ fun HomeScreen(
 private fun AirVisualHeroCard(
     station: StationData,
     weather: WeatherSnapshot?,
+    liveClockKa: String,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onOpenDetails: () -> Unit
@@ -348,9 +350,9 @@ private fun AirVisualHeroCard(
                                 color = Color.White.copy(alpha = 0.92f)
                             )
                             Text(
-                                text = station.lastUpdated.formatGeorgiaTime(),
+                                text = if (liveClockKa.isNotBlank()) "● LIVE $liveClockKa (თბილისი)" else station.lastUpdated.formatGeorgiaTime(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.8f)
+                                color = Color.White.copy(alpha = 0.92f)
                             )
                         }
 

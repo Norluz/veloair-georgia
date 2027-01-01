@@ -98,7 +98,8 @@ data class AirUiState(
     val userLatLon: Pair<Double, Double>? = null,
     val userLocationStation: StationData? = null,
     val liveUserActivity: LiveUserActivity = LiveUserActivity.NONE,
-    val crowdSummary: LiveCrowdSummary? = null
+    val crowdSummary: LiveCrowdSummary? = null,
+    val liveClockKa: String = ""
 ) {
     val cities: List<String> by lazy {
         val official = stations.map { it.cityKa }.distinct().sortedWith(
@@ -173,9 +174,19 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startAutoRefreshLoop() {
+        // Live 1-second Georgia clock ticker
+        viewModelScope.launch {
+            val secFmt = DateTimeFormatter.ofPattern("HH:mm:ss")
+            while (true) {
+                val nowText = nowGeorgia().format(secFmt)
+                _uiState.update { it.copy(liveClockKa = nowText) }
+                delay(1000L)
+            }
+        }
+        // Automatic live data sync every 30 seconds while app is open
         viewModelScope.launch {
             while (true) {
-                delay(3 * 60 * 1000L) // Auto-refresh every 3 minutes while app is open
+                delay(30_000L)
                 if (!_uiState.value.isLoading && !_uiState.value.isRefreshing) {
                     loadStations(isManualRefresh = true)
                 }
