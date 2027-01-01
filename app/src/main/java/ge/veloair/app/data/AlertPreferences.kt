@@ -44,6 +44,12 @@ class AlertPreferences(context: Context) {
 
     fun getLastStationCode(): String? = prefs.getString(KEY_LAST_STATION, null)
 
+    fun getSelectedCity(): String = prefs.getString(KEY_SELECTED_CITY, "თბილისი") ?: "თბილისი"
+
+    fun saveSelectedCity(cityKa: String) {
+        prefs.edit().putString(KEY_SELECTED_CITY, cityKa).apply()
+    }
+
     fun saveSnapshot(tempC: Double?, aqiRank: Int?, lat: Double?, lon: Double?, stationCode: String?) {
         val editor = prefs.edit()
         if (tempC != null) editor.putFloat(KEY_LAST_TEMP, tempC.toFloat())
@@ -81,5 +87,6 @@ class AlertPreferences(context: Context) {
         private const val KEY_LAST_STATION = "last_station_code"
         private const val KEY_LAST_ALERT_ID = "last_alert_id"
         private const val KEY_LAST_ALERT_TS = "last_alert_ts"
+        private const val KEY_SELECTED_CITY = "selected_city_ka"
     }
 }

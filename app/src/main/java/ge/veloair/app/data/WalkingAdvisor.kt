@@ -220,6 +220,72 @@ object GeorgianWalkingSpots {
             lat = 42.2755,
             lon = 42.7125,
             isGreenZone = true
+        ),
+        WalkingSpot(
+            id = "rustavi_park",
+            nameKa = "რუსთავის კულტურისა და დასვენების პარკი",
+            cityKa = "რუსთავი",
+            typeKa = "დიდი პარკი • ტბა",
+            noteKa = "რუსთავის ყველაზე სუფთა მწვანე ზონა, მოშორებული სამრეწველო ზონასა და მთავარ მაგისტრალებს.",
+            elevationM = 345,
+            lat = 41.5355,
+            lon = 45.0120,
+            isGreenZone = true
+        ),
+        WalkingSpot(
+            id = "telavi_nadikvari",
+            nameKa = "ნადიკვარის პარკი",
+            cityKa = "თელავი",
+            typeKa = "პანორამული პარკი",
+            noteKa = "ალაზნის ველის ხედით, სუფთა ჰაერით და მშვიდი ბილიკებით.",
+            elevationM = 740,
+            lat = 41.9182,
+            lon = 45.4795,
+            isGreenZone = true
+        ),
+        WalkingSpot(
+            id = "zugdidi_botanical",
+            nameKa = "ზუგდიდის ბოტანიკური ბაღი",
+            cityKa = "ზუგდიდი",
+            typeKa = "ისტორიული ბოტანიკური ბაღი",
+            noteKa = "უნიკალური ხეებით სავსე მშვიდი პარკი ქალაქის ცენტრში.",
+            elevationM = 105,
+            lat = 42.5122,
+            lon = 41.8745,
+            isGreenZone = true
+        ),
+        WalkingSpot(
+            id = "borjomi_park",
+            nameKa = "ბორჯომის ცენტრალური პარკი",
+            cityKa = "ბორჯომი",
+            typeKa = "კურორტის ტყე-პარკი",
+            noteKa = "წიწვოვანი ტყისა და მდინარის ხეობის უსუფთავესი ჰაერი.",
+            elevationM = 830,
+            lat = 41.8325,
+            lon = 43.3910,
+            isGreenZone = true
+        ),
+        WalkingSpot(
+            id = "kobuleti_boulevard",
+            nameKa = "ქობულეთის ზღვისპირა ბულვარი",
+            cityKa = "ქობულეთი",
+            typeKa = "ფიჭვნარი • ზღვის სანაპირო",
+            noteKa = "ფიჭვნარისა და ზღვის ბრიზის კომბინაცია იდეალურია ფეხით სეირნობისთვის.",
+            elevationM = 8,
+            lat = 41.8250,
+            lon = 41.7745,
+            isGreenZone = true
+        ),
+        WalkingSpot(
+            id = "gori_park",
+            nameKa = "ახალბაღის პარკი",
+            cityKa = "გორი",
+            typeKa = "ქალაქის პარკი",
+            noteKa = "გორის მთავარი გამწვანებული სასეირნო ზონა მშვიდი ბილიკებით.",
+            elevationM = 590,
+            lat = 41.9765,
+            lon = 44.1095,
+            isGreenZone = true
         )
     )
 }

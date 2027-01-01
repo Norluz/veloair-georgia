@@ -12,6 +12,7 @@ import ge.veloair.app.data.AlertSeverity
 import ge.veloair.app.data.AppReleaseInfo
 import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.ChangeAlert
+import ge.veloair.app.data.GeorgianCities
 import ge.veloair.app.data.HourlyPoint
 import ge.veloair.app.data.PieSummary365
 import ge.veloair.app.data.PointAirEstimate
@@ -79,12 +80,23 @@ data class AirUiState(
     val alertSettings: AlertSettings = AlertSettings()
 ) {
     val cities: List<String>
-        get() = listOf("ყველა") + stations.map { it.cityKa }.distinct().sortedWith(
-            compareBy<String> { if (it == "თბილისი") 0 else 1 }.thenBy { it }
-        )
+        get() {
+            val official = stations.map { it.cityKa }.distinct().sortedWith(
+                compareBy<String> { if (it == "თბილისი") 0 else 1 }.thenBy { it }
+            )
+            val extras = GeorgianCities.all.map { it.nameKa }.filter { it !in official }
+            return official + extras + listOf("ყველა")
+        }
 
     val filteredStations: List<StationData>
-        get() = if (selectedCity == "ყველა") stations else stations.filter { it.cityKa == selectedCity }
+        get() {
+            if (selectedCity == "ყველა") return stations
+            val official = stations.filter { it.cityKa == selectedCity }
+            if (official.isNotEmpty()) return official
+            val gCity = GeorgianCities.findByName(selectedCity) ?: return emptyList()
+            val synthetic = GeorgianCities.buildSyntheticStationForCity(gCity, stations)
+            return listOfNotNull(synthetic)
+        }
 
     val selectedStation: StationData?
         get() {
@@ -115,7 +127,12 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     private val updater = AppUpdater()
     private val alertPrefs = AlertPreferences(application)
 
-    private val _uiState = MutableStateFlow(AirUiState(alertSettings = alertPrefs.loadSettings()))
+    private val _uiState = MutableStateFlow(
+        AirUiState(
+            selectedCity = alertPrefs.getSelectedCity(),
+            alertSettings = alertPrefs.loadSettings()
+        )
+    )
     val uiState: StateFlow<AirUiState> = _uiState.asStateFlow()
 
     init {
@@ -141,13 +158,14 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                     val city = when {
                         current.selectedCity == "ყველა" -> "ყველა"
                         stations.any { it.cityKa == current.selectedCity } -> current.selectedCity
+                        GeorgianCities.findByName(current.selectedCity) != null -> current.selectedCity
                         hasTbilisi -> "თბილისი"
                         else -> "ყველა"
                     }
-                    val pool = if (city == "ყველა") stations else stations.filter { it.cityKa == city }
+                    val officialPool = if (city == "ყველა") stations else stations.filter { it.cityKa == city }
                     val chosenCode = current.selectedStationCode?.takeIf { code ->
-                        pool.any { it.code == code }
-                    } ?: pool.maxByOrNull { it.cycling.score }?.code
+                        officialPool.any { it.code == code }
+                    } ?: officialPool.maxByOrNull { it.cycling.score }?.code ?: "EST"
 
                     current.copy(
                         isLoading = false,
@@ -180,9 +198,10 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectCity(city: String) {
+        alertPrefs.saveSelectedCity(city)
         _uiState.update { current ->
-            val pool = if (city == "ყველა") current.stations else current.stations.filter { it.cityKa == city }
-            val bestCode = pool.maxByOrNull { it.cycling.score }?.code
+            val officialPool = if (city == "ყველა") current.stations else current.stations.filter { it.cityKa == city }
+            val bestCode = officialPool.maxByOrNull { it.cycling.score }?.code ?: "EST"
             current.copy(selectedCity = city, selectedStationCode = bestCode)
         }
         _uiState.value.selectedStation?.let { fetchWeatherAndCheckAlerts(it) }

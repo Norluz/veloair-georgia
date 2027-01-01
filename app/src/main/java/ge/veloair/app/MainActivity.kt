@@ -26,7 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.List
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -48,6 +50,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +63,7 @@ import ge.veloair.app.alerts.VeloNotificationHelper
 import ge.veloair.app.ui.AirViewModel
 import ge.veloair.app.ui.AppTab
 import ge.veloair.app.ui.components.ChangeAlertPopup
+import ge.veloair.app.ui.components.CityPickerSheet
 import ge.veloair.app.ui.components.UpdateAvailableDialog
 import ge.veloair.app.ui.screens.ClimbsScreen
 import ge.veloair.app.ui.screens.GuideAndUpdateScreen
@@ -85,6 +91,7 @@ class MainActivity : ComponentActivity() {
 fun VeloAirApp(vm: AirViewModel = viewModel()) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var showCityPicker by remember { mutableStateOf(false) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -131,6 +138,37 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                         }
                     },
                     actions = {
+                        Surface(
+                            onClick = { showCityPicker = true },
+                            shape = RoundedCornerShape(50),
+                            color = VeloColors.SurfaceElevated,
+                            border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.45f)),
+                            modifier = Modifier.padding(end = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    tint = VeloColors.AccentTeal,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = state.selectedCity,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = VeloColors.TextPrimary
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "ქალაქის არჩევა",
+                                    tint = VeloColors.AccentTeal,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                         if (state.updateState.availableRelease != null) {
                             IconButton(onClick = { vm.showUpdateDialog() }) {
                                 Icon(
@@ -368,4 +406,14 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
             vm.updateAlertSettings(state.alertSettings.copy(popupsEnabled = false))
         }
     )
+
+    // All-Georgia City Picker Sheet
+    if (showCityPicker) {
+        CityPickerSheet(
+            selectedCity = state.selectedCity,
+            stations = state.stations,
+            onSelectCity = vm::selectCity,
+            onDismiss = { showCityPicker = false }
+        )
+    }
 }

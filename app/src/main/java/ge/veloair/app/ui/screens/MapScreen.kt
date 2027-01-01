@@ -162,6 +162,15 @@ fun MapScreen(
         }
     }
 
+    LaunchedEffect(state.selectedCity) {
+        if (state.mapFocusTarget == null) {
+            state.selectedStation?.let { st ->
+                mapViewRef?.controller?.animateTo(GeoPoint(st.lat, st.lon))
+                mapViewRef?.controller?.setZoom(12.5)
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         Configuration.getInstance().userAgentValue = "Mozilla/5.0 (Linux; Android 14) VeloAirGeorgia/1.3"
         onDispose {}
