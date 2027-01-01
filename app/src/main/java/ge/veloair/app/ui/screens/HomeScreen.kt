@@ -28,12 +28,14 @@ import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.DirectionsBike
+import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terrain
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -67,6 +69,7 @@ import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.StationData
 import ge.veloair.app.data.formatGeorgiaTime
+import ge.veloair.app.ui.ActivityMode
 import ge.veloair.app.ui.AirUiState
 import ge.veloair.app.ui.components.CyclingScoreGauge
 import ge.veloair.app.ui.components.TrendLineChart
@@ -77,6 +80,7 @@ fun HomeScreen(
     state: AirUiState,
     onSelectCity: (String) -> Unit,
     onSelectStation: (StationData) -> Unit,
+    onSelectMode: (ActivityMode) -> Unit,
     onOpenDetails: (StationData) -> Unit,
     onOpenClimbs: () -> Unit,
     modifier: Modifier = Modifier
@@ -169,10 +173,52 @@ fun HomeScreen(
         }
 
         if (station != null) {
-            // Hero Cycling Suitability Card
+            // Activity Mode Switcher: Cycling vs Walking
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ActivityMode.entries.forEach { mode ->
+                        val selected = state.activityMode == mode
+                        Surface(
+                            onClick = { onSelectMode(mode) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) VeloColors.AccentTeal.copy(alpha = 0.2f) else VeloColors.Surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) VeloColors.AccentTeal else VeloColors.Border
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (mode == ActivityMode.CYCLING) Icons.Rounded.DirectionsBike else Icons.Rounded.DirectionsWalk,
+                                    contentDescription = null,
+                                    tint = if (selected) VeloColors.AccentTeal else VeloColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = mode.labelKa,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) VeloColors.AccentTeal else VeloColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Hero Suitability Card (Cycling or Walking)
             item {
                 CyclingHeroCard(
                     station = station,
+                    mode = state.activityMode,
                     onOpenDetails = { onOpenDetails(station) }
                 )
             }
@@ -221,9 +267,20 @@ fun HomeScreen(
                 }
             }
 
-            // Detailed Cycling Advice Card
+            // Detailed Activity Advice Card
             item {
-                CyclingAdviceCard(station = station)
+                CyclingAdviceCard(station = station, mode = state.activityMode)
+            }
+
+            // Most Polluted Neighborhoods Radar Card
+            if (state.mostPollutedNow.isNotEmpty()) {
+                item {
+                    PollutedHotspotsCard(
+                        hotspots = state.mostPollutedNow,
+                        cityScope = state.selectedCity,
+                        onStationClick = onOpenDetails
+                    )
+                }
             }
 
             // Quick Climbs Preview Card (Lisi Climb & popular routes)
@@ -426,9 +483,17 @@ fun HomeScreen(
 @Composable
 private fun CyclingHeroCard(
     station: StationData,
+    mode: ActivityMode,
     onOpenDetails: () -> Unit
 ) {
     val accent = station.overallLevel.color
+    val isWalking = mode == ActivityMode.WALKING
+    val displayScore = if (isWalking) station.walking.score else station.cycling.score
+    val displayVerdict = if (isWalking) station.walking.verdictKa else station.cycling.verdictKa
+    val displaySummary = if (isWalking) station.walking.summaryKa else station.cycling.summaryKa
+    val scoreLabel = if (isWalking) "სეირნობა" else "ველო-ქულა"
+    val modeTitle = if (isWalking) "სეირნობის შეფასება" else "ველო-შეფასება"
+    val modeIcon = if (isWalking) Icons.Rounded.DirectionsWalk else Icons.Rounded.DirectionsBike
     Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
@@ -503,35 +568,36 @@ private fun CyclingHeroCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CyclingScoreGauge(
-                        score = station.cycling.score,
+                        score = displayScore,
                         accentColor = accent,
-                        size = 118.dp
+                        size = 118.dp,
+                        label = scoreLabel
                     )
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Rounded.DirectionsBike,
+                                imageVector = modeIcon,
                                 contentDescription = null,
                                 tint = accent,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "ველო-შეფასება",
+                                text = modeTitle,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = VeloColors.TextSecondary
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = station.cycling.verdictKa,
+                            text = displayVerdict,
                             style = MaterialTheme.typography.headlineSmall,
                             color = VeloColors.TextPrimary
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = station.cycling.summaryKa,
+                            text = displaySummary,
                             style = MaterialTheme.typography.bodySmall,
                             color = VeloColors.TextSecondary
                         )
@@ -596,7 +662,8 @@ private fun CyclingHeroCard(
 }
 
 @Composable
-private fun CyclingAdviceCard(station: StationData) {
+private fun CyclingAdviceCard(station: StationData, mode: ActivityMode) {
+    val isWalking = mode == ActivityMode.WALKING
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
@@ -609,43 +676,167 @@ private fun CyclingAdviceCard(station: StationData) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Rounded.DirectionsBike,
+                    imageVector = if (isWalking) Icons.Rounded.DirectionsWalk else Icons.Rounded.DirectionsBike,
                     contentDescription = null,
                     tint = VeloColors.AccentTeal,
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "ველო-მრჩეველი გასვლისთვის",
+                    text = if (isWalking) "ფეხით სეირნობის მრჩეველი" else "ველო-მრჩეველი გასვლისთვის",
                     style = MaterialTheme.typography.titleMedium,
                     color = VeloColors.TextPrimary
                 )
             }
 
-            AdviceRow(
-                icon = Icons.Rounded.AccessTime,
-                title = "საუკეთესო დრო გასვლისთვის",
-                text = station.cycling.bestWindowKa,
-                tint = VeloColors.AccentTeal
-            )
-            AdviceRow(
-                icon = Icons.Rounded.Speed,
-                title = "ტემპი და დატვირთვა",
-                text = station.cycling.intensityAdviceKa,
-                tint = VeloColors.AccentBlue
-            )
-            AdviceRow(
-                icon = Icons.Rounded.Route,
-                title = "მარშრუტის რეკომენდაცია",
-                text = station.cycling.routeAdviceKa,
-                tint = VeloColors.AccentGreen
-            )
-            AdviceRow(
-                icon = Icons.Rounded.HealthAndSafety,
-                title = "დაცვა და ეკიპირება",
-                text = station.cycling.protectionAdviceKa,
-                tint = Color(0xFFF0E641)
-            )
+            if (isWalking) {
+                AdviceRow(
+                    icon = Icons.Rounded.AccessTime,
+                    title = "საუკეთესო დრო სეირნობისთვის",
+                    text = station.walking.bestWindowKa,
+                    tint = VeloColors.AccentTeal
+                )
+                AdviceRow(
+                    icon = Icons.Rounded.Speed,
+                    title = "ხანგრძლივობა და ტემპი",
+                    text = station.walking.durationAdviceKa,
+                    tint = VeloColors.AccentBlue
+                )
+                AdviceRow(
+                    icon = Icons.Rounded.Route,
+                    title = "სად ჯობს სეირნობა",
+                    text = station.walking.areaAdviceKa,
+                    tint = VeloColors.AccentGreen
+                )
+                AdviceRow(
+                    icon = Icons.Rounded.HealthAndSafety,
+                    title = "სუნთქვა და სიფრთხილე",
+                    text = station.walking.breathingAdviceKa,
+                    tint = Color(0xFFF0E641)
+                )
+            } else {
+                AdviceRow(
+                    icon = Icons.Rounded.AccessTime,
+                    title = "საუკეთესო დრო გასვლისთვის",
+                    text = station.cycling.bestWindowKa,
+                    tint = VeloColors.AccentTeal
+                )
+                AdviceRow(
+                    icon = Icons.Rounded.Speed,
+                    title = "ტემპი და დატვირთვა",
+                    text = station.cycling.intensityAdviceKa,
+                    tint = VeloColors.AccentBlue
+                )
+                AdviceRow(
+                    icon = Icons.Rounded.Route,
+                    title = "მარშრუტის რეკომენდაცია",
+                    text = station.cycling.routeAdviceKa,
+                    tint = VeloColors.AccentGreen
+                )
+                AdviceRow(
+                    icon = Icons.Rounded.HealthAndSafety,
+                    title = "დაცვა და ეკიპირება",
+                    text = station.cycling.protectionAdviceKa,
+                    tint = Color(0xFFF0E641)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PollutedHotspotsCard(
+    hotspots: List<StationData>,
+    cityScope: String,
+    onStationClick: (StationData) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        border = BorderStroke(1.dp, Color(0xFFFA504F).copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = Color(0xFFFA504F),
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "ყველაზე დაბინძურებული უბნები ახლა",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = VeloColors.TextPrimary
+                    )
+                    Text(
+                        text = if (cityScope == "ყველა") "საქართველოს მასშტაბით — მოერიდეთ ხანგრძლივ სეირნობას"
+                        else "$cityScope — მოერიდეთ ამ ქუჩებზე ხანგრძლივ სეირნობას",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VeloColors.TextSecondary
+                    )
+                }
+            }
+
+            hotspots.forEach { st ->
+                val dom = st.cycling.dominantPollutant
+                val domVal = dom?.let { st.pollutants[it]?.latestValue }
+                Surface(
+                    onClick = { onStationClick(st) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = VeloColors.SurfaceElevated,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(st.overallLevel.color)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = st.displayName(),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = VeloColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildString {
+                                    append(st.cityKa)
+                                    if (dom != null && domVal != null) {
+                                        append(" • მთავარი: ${dom.symbol} (${String.format("%.1f", domVal)} ${dom.unitKa})")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VeloColors.TextSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = st.overallLevel.color.copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = st.overallLevel.shortKa,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = st.overallLevel.color,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

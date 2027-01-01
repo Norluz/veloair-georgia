@@ -173,6 +173,7 @@ class AirGovApi {
                 .maxOrNull()
 
             val cycling = CyclingAdvisor.assess(pollutants)
+            val walking = WalkingAdvisor.assess(pollutants, cycling.bestWindowKa)
 
             result.add(
                 StationData(
@@ -187,7 +188,8 @@ class AirGovApi {
                     pollutants = pollutants,
                     overallLevel = overallLevel,
                     lastUpdated = lastUpdated,
-                    cycling = cycling
+                    cycling = cycling,
+                    walking = walking
                 )
             )
         }

@@ -269,19 +269,21 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                             state = state,
                             onSelectCity = vm::selectCity,
                             onSelectStation = vm::selectStation,
+                            onSelectMode = vm::setActivityMode,
                             onOpenDetails = vm::openStationDetails,
                             onOpenClimbs = { vm.selectTab(AppTab.CLIMBS) }
                         )
 
                         AppTab.CLIMBS -> ClimbsScreen(
                             state = state,
-                            onShowClimbOnMap = { _, estimate ->
+                            onShowPointOnMap = { estimate ->
                                 if (estimate != null) {
                                     vm.focusPointOnMap(estimate)
                                 } else {
                                     vm.selectTab(AppTab.MAP)
                                 }
-                            }
+                            },
+                            onOpenStationDetails = vm::openStationDetails
                         )
 
                         AppTab.MAP -> MapScreen(

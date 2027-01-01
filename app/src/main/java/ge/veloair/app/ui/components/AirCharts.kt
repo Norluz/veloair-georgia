@@ -46,7 +46,8 @@ fun CyclingScoreGauge(
     score: Int,
     accentColor: Color,
     modifier: Modifier = Modifier,
-    size: Dp = 122.dp
+    size: Dp = 122.dp,
+    label: String = "ველო-ქულა"
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = (score / 100f).coerceIn(0f, 1f),
@@ -99,7 +100,7 @@ fun CyclingScoreGauge(
                 color = VeloColors.TextPrimary
             )
             Text(
-                text = "ველო-ქულა",
+                text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = VeloColors.TextSecondary
             )

@@ -22,10 +22,15 @@ import java.time.format.DateTimeFormatter
 
 enum class AppTab(val titleKa: String) {
     HOME("მთავარი"),
-    CLIMBS("აღმართები"),
+    CLIMBS("მარშრუტები"),
     MAP("რუკა"),
     STATIONS("სადგურები"),
     GUIDE("რჩევები")
+}
+
+enum class ActivityMode(val labelKa: String) {
+    CYCLING("ველო-გასვლა"),
+    WALKING("ფეხით სეირნობა")
 }
 
 data class StationDetailsState(
@@ -56,6 +61,7 @@ data class AirUiState(
     val selectedCity: String = "თბილისი",
     val selectedStationCode: String? = null,
     val activeTab: AppTab = AppTab.HOME,
+    val activityMode: ActivityMode = ActivityMode.CYCLING,
     val mapFilterPollutant: PollutantType? = null,
     val mapFocusTarget: PointAirEstimate? = null,
     val stationDetails: StationDetailsState? = null,
@@ -82,6 +88,14 @@ data class AirUiState(
 
     val cleanestNationwide: StationData?
         get() = stations.filter { it.cycling.score > 0 }.maxByOrNull { it.cycling.score }
+
+    val mostPollutedNow: List<StationData>
+        get() {
+            val pool = filteredStations.filter { it.cycling.score > 0 }.ifEmpty {
+                stations.filter { it.cycling.score > 0 }
+            }
+            return pool.sortedBy { it.cycling.score }.take(3)
+        }
 }
 
 class AirViewModel : ViewModel() {
@@ -144,6 +158,10 @@ class AirViewModel : ViewModel() {
 
     fun selectTab(tab: AppTab) {
         _uiState.update { it.copy(activeTab = tab) }
+    }
+
+    fun setActivityMode(mode: ActivityMode) {
+        _uiState.update { it.copy(activityMode = mode) }
     }
 
     fun selectCity(city: String) {

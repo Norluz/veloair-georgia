@@ -15,6 +15,7 @@ data class PointAirEstimate(
     val estimatedPollutants: Map<PollutantType, PollutantReading>,
     val overallLevel: AqiLevel,
     val cycling: CyclingAssessment,
+    val walking: WalkingAssessment,
     val nearestStationName: String,
     val nearestStationDistanceKm: Double,
     val isExactStation: Boolean
@@ -132,6 +133,8 @@ object AirInterpolator {
             )
         }
 
+        val walking = WalkingAdvisor.assess(estimatedPollutants, cycling.bestWindowKa)
+
         return PointAirEstimate(
             lat = lat,
             lon = lon,
@@ -140,6 +143,7 @@ object AirInterpolator {
             estimatedPollutants = estimatedPollutants,
             overallLevel = overallLevel,
             cycling = cycling,
+            walking = walking,
             nearestStationName = nearestStation.displayName(),
             nearestStationDistanceKm = nearestDist,
             isExactStation = nearestDist < 0.25

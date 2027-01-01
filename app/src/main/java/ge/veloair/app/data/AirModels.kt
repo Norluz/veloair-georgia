@@ -225,7 +225,8 @@ data class StationData(
     val pollutants: Map<PollutantType, PollutantReading>,
     val overallLevel: AqiLevel,
     val lastUpdated: LocalDateTime?,
-    val cycling: CyclingAssessment
+    val cycling: CyclingAssessment,
+    val walking: WalkingAssessment
 ) {
     fun displayName(): String {
         return if (addressKa.isNotBlank()) addressKa else "$cityKa ($code)"
