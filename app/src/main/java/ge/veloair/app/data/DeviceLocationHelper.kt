@@ -3,6 +3,7 @@ package ge.veloair.app.data
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -10,7 +11,9 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Looper
+import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -29,13 +32,25 @@ object DeviceLocationHelper {
         return fine || coarse
     }
 
+    fun isLocationEnabled(context: Context): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return runCatching { LocationManagerCompat.isLocationEnabled(lm) }.getOrDefault(false)
+    }
+
+    fun openLocationSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
     private fun isValidNonZeroLocation(lat: Double, lon: Double): Boolean {
         return SafeHttpClient.isValidGeoCoord(lat, lon) && !(lat == 0.0 && lon == 0.0)
     }
 
     @SuppressLint("MissingPermission")
     suspend fun getCurrentLocation(context: Context): Pair<Double, Double>? {
-        if (!hasLocationPermission(context)) return null
+        if (!hasLocationPermission(context) || !isLocationEnabled(context)) return null
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
 
         // 1. Check recent last-known location across providers (FUSED first on Android 12+)

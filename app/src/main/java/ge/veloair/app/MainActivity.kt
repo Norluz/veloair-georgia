@@ -32,11 +32,13 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.List
+import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terrain
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,6 +56,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -66,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -118,7 +122,11 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> vm.setAppInForeground(true)
+                Lifecycle.Event.ON_START -> {
+                    vm.setAppInForeground(true)
+                    vm.refreshLocationStatus(context)
+                }
+                Lifecycle.Event.ON_RESUME -> vm.refreshLocationStatus(context)
                 Lifecycle.Event.ON_STOP -> vm.setAppInForeground(false)
                 else -> Unit
             }
@@ -138,7 +146,23 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
     ) { grants ->
         val locGranted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (locGranted) {
+        vm.refreshLocationStatus(context)
+        if (locGranted && DeviceLocationHelper.isLocationEnabled(context)) {
+            vm.refreshUserLocation(switchToMyLocation = true)
+        }
+    }
+
+    fun requestOrOpenLocation() {
+        if (!DeviceLocationHelper.hasLocationPermission(context)) {
+            multiPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        } else if (!DeviceLocationHelper.isLocationEnabled(context)) {
+            DeviceLocationHelper.openLocationSettings(context)
+        } else {
             vm.refreshUserLocation(switchToMyLocation = true)
         }
     }
@@ -314,6 +338,56 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                             }
                         }
                     }
+
+                    // Persistent Location-Off Reminder Banner
+                    val locMissing = !state.isLocationServiceEnabled || !state.isLocationPermissionGranted
+                    if (locMissing) {
+                        Surface(
+                            onClick = { requestOrOpenLocation() },
+                            color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocationOff,
+                                        contentDescription = null,
+                                        tint = Color(0xFFD97706),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (!state.isLocationPermissionGranted) {
+                                            "ლოკაციის ნებართვა გამორთულია"
+                                        } else {
+                                            "ლოკაცია გამორთულია — ჩართეთ ზუსტი უბნისთვის"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = VeloColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "ჩართვა →",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color(0xFFB45309)
+                                )
+                            }
+                        }
+                    }
                 }
             },
             bottomBar = {
@@ -439,18 +513,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     onOpenDetails = vm::openStationDetails,
                                     onOpenClimbs = { vm.selectTab(AppTab.CLIMBS) },
                                     onOpenContextPicker = vm::openContextPicker,
-                                    onRefreshMyLocation = {
-                                        if (DeviceLocationHelper.hasLocationPermission(context)) {
-                                            vm.refreshUserLocation(switchToMyLocation = true)
-                                        } else {
-                                            multiPermissionLauncher.launch(
-                                                arrayOf(
-                                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                                )
-                                            )
-                                        }
-                                    },
+                                    onRefreshMyLocation = { requestOrOpenLocation() },
                                     modifier = contentModifier
                                 )
 
@@ -476,18 +539,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     },
                                     onOpenDetails = vm::openStationDetails,
                                     onClearMapTarget = vm::clearMapFocusTarget,
-                                    onRequestMyLocation = {
-                                        if (DeviceLocationHelper.hasLocationPermission(context)) {
-                                            vm.refreshUserLocation(switchToMyLocation = true)
-                                        } else {
-                                            multiPermissionLauncher.launch(
-                                                arrayOf(
-                                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                                )
-                                            )
-                                        }
-                                    },
+                                    onRequestMyLocation = { requestOrOpenLocation() },
                                     modifier = contentModifier
                                 )
 
@@ -582,6 +634,65 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
             currentMode = state.userContextMode,
             onSelectMode = vm::selectUserContext,
             onDismiss = vm::dismissContextPicker
+        )
+    }
+
+    // Location-Off Reminder Dialog (shown right after context picker when GPS or permission is off)
+    if ((!state.isLocationServiceEnabled || !state.isLocationPermissionGranted) &&
+        !state.locationPromptDismissed &&
+        !state.showContextPicker
+    ) {
+        val permMissing = !state.isLocationPermissionGranted
+        AlertDialog(
+            onDismissRequest = vm::dismissLocationPrompt,
+            containerColor = VeloColors.Surface,
+            titleContentColor = VeloColors.TextPrimary,
+            textContentColor = VeloColors.TextSecondary,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.LocationOff,
+                    contentDescription = null,
+                    tint = Color(0xFFD97706)
+                )
+            },
+            title = {
+                Text(
+                    text = if (permMissing) "ლოკაციის ნებართვა 📍" else "ლოკაცია გამორთულია 📍",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            },
+            text = {
+                Text(
+                    text = if (permMissing) {
+                        "მიეცით ihaeri-ს ლოკაციის ნებართვა, რათა ავტომატურად განსაზღვროს თქვენი უბანი და ზუსტი ჰაერის ხარისხი."
+                    } else {
+                        "ტელეფონში ლოკაცია (GPS) გამორთულია. ჩართეთ, რომ ihaeri-მ ავტომატურად შეამოწმოს ჰაერის ხარისხი ზუსტად იქ, სადაც ახლა ხართ."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.dismissLocationPrompt()
+                        requestOrOpenLocation()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFD97706),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text(
+                        text = if (permMissing) "ნებართვის მიცემა" else "ლოკაციის ჩართვა",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::dismissLocationPrompt) {
+                    Text("მოგვიანებით", color = VeloColors.TextMuted)
+                }
+            }
         )
     }
 }

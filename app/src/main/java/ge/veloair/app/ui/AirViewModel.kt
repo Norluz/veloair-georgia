@@ -103,7 +103,10 @@ data class AirUiState(
     val liveUserActivity: LiveUserActivity = LiveUserActivity.NONE,
     val crowdSummary: LiveCrowdSummary? = null,
     val userContextMode: UserContextMode = UserContextMode.HOME,
-    val showContextPicker: Boolean = true
+    val showContextPicker: Boolean = true,
+    val isLocationPermissionGranted: Boolean = true,
+    val isLocationServiceEnabled: Boolean = true,
+    val locationPromptDismissed: Boolean = false
 ) {
     val cities: List<String> by lazy {
         val official = stations.map { it.cityKa }.distinct().sortedWith(
@@ -317,6 +320,28 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissContextPicker() {
         _uiState.update { it.copy(showContextPicker = false) }
+    }
+
+    fun refreshLocationStatus(context: Context) {
+        val perm = DeviceLocationHelper.hasLocationPermission(context)
+        val enabled = DeviceLocationHelper.isLocationEnabled(context)
+        val prev = _uiState.value
+        val wasUnavailable = !prev.isLocationPermissionGranted || !prev.isLocationServiceEnabled
+        val ready = perm && enabled
+        _uiState.update {
+            it.copy(
+                isLocationPermissionGranted = perm,
+                isLocationServiceEnabled = enabled,
+                locationPromptDismissed = if (ready) false else it.locationPromptDismissed
+            )
+        }
+        if (ready && (wasUnavailable || prev.userLatLon == null)) {
+            refreshUserLocation(switchToMyLocation = !userManuallyPickedCity || prev.selectedCity == "ჩემი ლოკაცია")
+        }
+    }
+
+    fun dismissLocationPrompt() {
+        _uiState.update { it.copy(locationPromptDismissed = true) }
     }
 
     fun selectCity(city: String) {
