@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ge.veloair.app.BuildConfig
+import ge.veloair.app.alerts.AlertSoundPreset
 import ge.veloair.app.alerts.VeloNotificationHelper
 import ge.veloair.app.data.AlertSettings
 import ge.veloair.app.data.AqiLevel
@@ -79,6 +80,7 @@ fun GuideAndUpdateScreen(
     firebaseDbUrl: String,
     onSaveFirebaseUrl: (String) -> Boolean,
     onUpdateAlertSettings: (AlertSettings) -> Unit,
+    onPreviewSound: (AlertSoundPreset) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onTestAlertPopup: () -> Unit,
     onCheckUpdate: () -> Unit,
@@ -253,6 +255,50 @@ fun GuideAndUpdateScreen(
                         checked = alertSettings.airAlertsEnabled,
                         enabled = alertSettings.popupsEnabled,
                         onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(airAlertsEnabled = it)) }
+                    )
+
+                    HorizontalDivider(color = VeloColors.Border)
+
+                    Text(
+                        text = "🔊 შეტყობინების ხმის არჩევა (დააჭირე მოსასმენად):",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = VeloColors.TextPrimary
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AlertSoundPreset.entries.forEach { preset ->
+                            val sel = alertSettings.soundPreset == preset
+                            FilterChip(
+                                selected = sel,
+                                onClick = {
+                                    onUpdateAlertSettings(alertSettings.copy(soundPreset = preset))
+                                    onPreviewSound(preset)
+                                },
+                                label = {
+                                    Text(
+                                        text = "${preset.emoji} ${preset.labelKa}",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = VeloColors.AccentTeal.copy(alpha = 0.22f),
+                                    selectedLabelColor = VeloColors.AccentTeal,
+                                    containerColor = VeloColors.SurfaceElevated,
+                                    labelColor = VeloColors.TextSecondary
+                                )
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = alertSettings.soundPreset.descKa,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VeloColors.TextMuted
                     )
 
                     OutlinedButton(

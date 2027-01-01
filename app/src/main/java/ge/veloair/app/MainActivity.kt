@@ -466,6 +466,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     firebaseDbUrl = state.firebaseDbUrl,
                                     onSaveFirebaseUrl = vm::saveFirebaseDbUrl,
                                     onUpdateAlertSettings = vm::updateAlertSettings,
+                                    onPreviewSound = vm::previewSound,
                                     onRequestNotificationPermission = {
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)

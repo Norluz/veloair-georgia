@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import ge.veloair.app.alerts.AlertSoundManager
+import ge.veloair.app.alerts.AlertSoundPreset
 import ge.veloair.app.alerts.VeloNotificationHelper
 import ge.veloair.app.data.AirGovApi
 import ge.veloair.app.data.AirInterpolator
@@ -281,6 +283,7 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
             val freshAlert = alerts.firstOrNull { !alertPrefs.wasAlertShownRecently(it.id) }
             if (freshAlert != null) {
                 alertPrefs.markAlertShown(freshAlert.id)
+                AlertSoundManager.play(getApplication(), settings.soundPreset)
                 VeloNotificationHelper.showSystemNotification(getApplication(), freshAlert)
             }
 
@@ -357,6 +360,10 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun previewSound(preset: AlertSoundPreset) {
+        AlertSoundManager.play(getApplication(), preset)
+    }
+
     fun triggerTestAlertPopup() {
         val w = _uiState.value.weather
         val tempText = w?.let { "${String.format("%.1f", it.temperatureC)}°C (${it.conditionKa})" } ?: "ცოცხალი მონაცემები აქტიურია"
@@ -364,9 +371,10 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
             id = "test_${System.currentTimeMillis()}",
             titleKa = "ტემპერატურისა და ჰაერის შეტყობინება აქტიურია",
             messageKa = "მიმდინარე ამინდი: $tempText. ტემპერატურის მკვეთრი ვარდნის/მატების (±2°C) ან ჰაერის ხარისხის ცვლილებისას ზუსტად ასეთი Popup ამოვარდება.",
-            adviceKa = "ფონურ რეჟიმშიც (საათში ერთხელ, ბატარეის დაზოგვით) მიიღებთ ანდროიდის შეტყობინებას.",
+            adviceKa = "არჩეული ხმა: ${_uiState.value.alertSettings.soundPreset.emoji} ${_uiState.value.alertSettings.soundPreset.labelKa}",
             severity = AlertSeverity.INFO
         )
+        AlertSoundManager.play(getApplication(), _uiState.value.alertSettings.soundPreset)
         VeloNotificationHelper.showSystemNotification(getApplication(), testAlert)
         _uiState.update { it.copy(activeAlertPopup = testAlert) }
     }

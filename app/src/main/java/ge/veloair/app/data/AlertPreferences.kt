@@ -1,11 +1,13 @@
 package ge.veloair.app.data
 
 import android.content.Context
+import ge.veloair.app.alerts.AlertSoundPreset
 
 data class AlertSettings(
     val popupsEnabled: Boolean = true,
     val tempAlertsEnabled: Boolean = true,
-    val airAlertsEnabled: Boolean = true
+    val airAlertsEnabled: Boolean = true,
+    val soundPreset: AlertSoundPreset = AlertSoundPreset.BIKE_BELL
 )
 
 class AlertPreferences(context: Context) {
@@ -15,7 +17,8 @@ class AlertPreferences(context: Context) {
     fun loadSettings(): AlertSettings = AlertSettings(
         popupsEnabled = prefs.getBoolean(KEY_POPUPS, true),
         tempAlertsEnabled = prefs.getBoolean(KEY_TEMP, true),
-        airAlertsEnabled = prefs.getBoolean(KEY_AIR, true)
+        airAlertsEnabled = prefs.getBoolean(KEY_AIR, true),
+        soundPreset = AlertSoundPreset.fromId(prefs.getString(KEY_SOUND, AlertSoundPreset.BIKE_BELL.id))
     )
 
     fun saveSettings(settings: AlertSettings) {
@@ -23,6 +26,7 @@ class AlertPreferences(context: Context) {
             .putBoolean(KEY_POPUPS, settings.popupsEnabled)
             .putBoolean(KEY_TEMP, settings.tempAlertsEnabled)
             .putBoolean(KEY_AIR, settings.airAlertsEnabled)
+            .putString(KEY_SOUND, settings.soundPreset.id)
             .apply()
     }
 
@@ -80,6 +84,7 @@ class AlertPreferences(context: Context) {
         private const val KEY_POPUPS = "popups_enabled"
         private const val KEY_TEMP = "temp_alerts_enabled"
         private const val KEY_AIR = "air_alerts_enabled"
+        private const val KEY_SOUND = "alert_sound_preset"
         private const val KEY_LAST_TEMP = "last_temp_c"
         private const val KEY_LAST_AQI = "last_aqi_rank"
         private const val KEY_LAST_LAT = "last_lat"
