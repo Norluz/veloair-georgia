@@ -82,6 +82,7 @@ import ge.veloair.app.ui.AirViewModel
 import ge.veloair.app.ui.AppTab
 import ge.veloair.app.ui.components.ChangeAlertPopup
 import ge.veloair.app.ui.components.CityPickerSheet
+import ge.veloair.app.ui.components.ContextPickerSheet
 import ge.veloair.app.ui.components.UpdateAvailableDialog
 import ge.veloair.app.ui.screens.ClimbsScreen
 import ge.veloair.app.ui.screens.GuideAndUpdateScreen
@@ -437,6 +438,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     onSetLiveActivity = vm::setLiveUserActivity,
                                     onOpenDetails = vm::openStationDetails,
                                     onOpenClimbs = { vm.selectTab(AppTab.CLIMBS) },
+                                    onOpenContextPicker = vm::openContextPicker,
                                     onRefreshMyLocation = {
                                         if (DeviceLocationHelper.hasLocationPermission(context)) {
                                             vm.refreshUserLocation(switchToMyLocation = true)
@@ -571,6 +573,15 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                 vm.selectTab(AppTab.HOME)
             },
             onDismiss = { showProfileSheet = false }
+        )
+    }
+
+    // Startup "Where Are You Now?" Context Picker Sheet
+    if (state.showContextPicker) {
+        ContextPickerSheet(
+            currentMode = state.userContextMode,
+            onSelectMode = vm::selectUserContext,
+            onDismiss = vm::dismissContextPicker
         )
     }
 }

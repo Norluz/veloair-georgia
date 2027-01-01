@@ -77,11 +77,15 @@ import ge.veloair.app.data.LiveCrowdSummary
 import ge.veloair.app.data.LiveUserActivity
 import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
+import ge.veloair.app.data.RecTone
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.UserContextAdvisor
+import ge.veloair.app.data.UserContextMode
 import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.data.formatGeorgiaTime
 import ge.veloair.app.ui.ActivityMode
 import ge.veloair.app.ui.AirUiState
+import ge.veloair.app.ui.components.Animated3DMascotBadge
 import ge.veloair.app.ui.components.AtmosphereMode
 import ge.veloair.app.ui.components.AtmosphericBackdropAnimation
 import ge.veloair.app.ui.components.resolveLiveAtmosphere
@@ -117,6 +121,7 @@ fun HomeScreen(
     onSetLiveActivity: (LiveUserActivity) -> Unit,
     onOpenDetails: (StationData) -> Unit,
     onOpenClimbs: () -> Unit,
+    onOpenContextPicker: () -> Unit,
     onRefreshMyLocation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -167,23 +172,28 @@ fun HomeScreen(
             }
 
             if (station != null) {
-                // 1. ICONIC AIRVISUAL HERO CARD (Bold AQI Header + White Weather Footer)
+                // 1. ICONIC AIRVISUAL HERO CARD (Bold AQI Header + 3D Mascot + 24h Scores + Weather Footer)
                 item(key = "av_hero") {
                     AirVisualHeroCard(
                         station = station,
                         weather = state.weather,
+                        userContextMode = state.userContextMode,
                         liveClockFlow = liveClockFlow,
                         isFavorite = station.code in state.userProfile.favoriteStationCodes,
                         onToggleFavorite = { onToggleFavorite(station.code) },
                         onOpenDetails = { onOpenDetails(station) },
+                        onOpenContextPicker = onOpenContextPicker,
                         onRefreshMyLocation = onRefreshMyLocation
                     )
                 }
 
-                // 2. AIRVISUAL 2x2 RECOMMENDATIONS GRID (Instant clarity!)
+                // 2. CONTEXT-AWARE 2x2 RECOMMENDATIONS GRID (Instant clarity!)
                 item(key = "av_recs") {
                     AirVisualRecommendationsCard(
                         station = station,
+                        weather = state.weather,
+                        userContextMode = state.userContextMode,
+                        onOpenContextPicker = onOpenContextPicker,
                         onOpenClimbs = onOpenClimbs
                     )
                 }
@@ -261,14 +271,19 @@ fun HomeScreen(
 private fun AirVisualHeroCard(
     station: StationData,
     weather: WeatherSnapshot?,
+    userContextMode: UserContextMode,
     liveClockFlow: StateFlow<String>,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onOpenDetails: () -> Unit,
+    onOpenContextPicker: () -> Unit,
     onRefreshMyLocation: () -> Unit
 ) {
     val heroBrush = premiumHeroGradient(station.overallLevel)
     val score = station.cycling.score
+    val contextAdvice = remember(userContextMode, station.code, station.overallLevel, station.cycling.score, weather?.temperatureC, weather?.rainNext3hMm, weather?.windKmh) {
+        UserContextAdvisor.buildAdvice(userContextMode, station, weather)
+    }
     val pm25 = station.pollutants[PollutantType.PM25]?.latestValue
     val mainPollutantText = if (pm25 != null) {
         "PM2.5 • ${String.format("%.1f", pm25)} მკგ/მ³"
@@ -277,14 +292,6 @@ private fun AirVisualHeroCard(
         val v = dom?.let { station.pollutants[it]?.latestValue }
         if (dom != null && v != null) "${dom.symbol} • ${String.format("%.1f", v)} ${dom.unitKa}" else "ცოცხალი მონაცემები"
     }
-
-    var emojiPop by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (emojiPop) 1.25f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        finishedListener = { emojiPop = false },
-        label = "av_emoji"
-    )
     val livePulse = rememberInfiniteTransition(label = "live_pulse")
     val pulseAlpha by livePulse.animateFloat(
         initialValue = 1f,
@@ -470,12 +477,12 @@ private fun AirVisualHeroCard(
                             }
                         }
 
-                        Text(
-                            text = EmojiHelper.aqiMoodEmoji(station.overallLevel, isWalking = false),
-                            style = MaterialTheme.typography.displaySmall,
-                            modifier = Modifier
-                                .scale(scale)
-                                .clickable { emojiPop = true }
+                        Animated3DMascotBadge(
+                            mode = userContextMode,
+                            level = station.overallLevel,
+                            mascotEmoji = contextAdvice.mascotEmoji,
+                            accentHex = contextAdvice.mascotAccentHex,
+                            onClick = onOpenContextPicker
                         )
                     }
 
@@ -703,28 +710,21 @@ private fun LiveClockText(
 @Composable
 private fun AirVisualRecommendationsCard(
     station: StationData,
+    weather: WeatherSnapshot?,
+    userContextMode: UserContextMode,
+    onOpenContextPicker: () -> Unit,
     onOpenClimbs: () -> Unit
 ) {
-    val score = station.cycling.score
-    val bikeStatus = when {
-        score >= 80 -> "იდეალურია"
-        score >= 65 -> "კარგია"
-        score >= 45 -> "მშვიდი ტემპი"
-        else -> "მოერიდეთ"
+    val advice = remember(userContextMode, station.code, station.overallLevel, station.cycling.score, station.walking.score, weather?.temperatureC, weather?.rainNext3hMm, weather?.windKmh) {
+        UserContextAdvisor.buildAdvice(userContextMode, station, weather)
     }
-    val walkStatus = when {
-        station.walking.score >= 80 -> "თავისუფლად"
-        station.walking.score >= 65 -> "სასიამოვნოა"
-        station.walking.score >= 48 -> "პარკებში"
-        else -> "შეზღუდეთ"
-    }
-    val windowStatus = if (score >= 65) "გააღეთ 🪟" else "დახურეთ 🪟"
-    val maskStatus = if (score >= 55) "არ სჭირდება" else "FFP2 ნიღაბი"
 
-    val bikeTint = if (score >= 65) Color(0xFF10B981) else if (score >= 45) Color(0xFFF59E0B) else Color(0xFFEF4444)
-    val walkTint = if (station.walking.score >= 65) Color(0xFF0EA5E9) else if (station.walking.score >= 48) Color(0xFFF59E0B) else Color(0xFFEF4444)
-    val winTint = if (score >= 65) Color(0xFF0D9488) else Color(0xFFF97316)
-    val maskTint = if (score >= 55) Color(0xFF10B981) else Color(0xFFEF4444)
+    fun toneColor(tone: RecTone): Color = when (tone) {
+        RecTone.GOOD -> Color(0xFF10B981)
+        RecTone.CAUTION -> Color(0xFFF59E0B)
+        RecTone.WARN -> Color(0xFFEF4444)
+        RecTone.INFO -> Color(0xFF0EA5E9)
+    }
 
     Card(
         shape = RoundedCornerShape(24.dp),
@@ -739,11 +739,19 @@ private fun AirVisualRecommendationsCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "რეკომენდაციები ახლა",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = VeloColors.TextPrimary
-                )
+                Surface(
+                    onClick = onOpenContextPicker,
+                    shape = RoundedCornerShape(50),
+                    color = Color(advice.mascotAccentHex).copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, Color(advice.mascotAccentHex).copy(alpha = 0.30f))
+                ) {
+                    Text(
+                        text = "${userContextMode.emoji} ${userContextMode.shortKa} ▾",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = VeloColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                    )
+                }
                 Surface(
                     onClick = onOpenClimbs,
                     shape = RoundedCornerShape(50),
@@ -758,13 +766,37 @@ private fun AirVisualRecommendationsCard(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                RecMiniTile("🚲", "ველო-გასვლა", bikeStatus, bikeTint, Modifier.weight(1f))
-                RecMiniTile("🚶", "ფეხით სეირნობა", walkStatus, walkTint, Modifier.weight(1f))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = advice.headlineKa,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = VeloColors.TextPrimary
+                )
+                Text(
+                    text = advice.summaryKa,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VeloColors.TextSecondary
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                RecMiniTile("🪟", "განიავება", windowStatus, winTint, Modifier.weight(1f))
-                RecMiniTile("😷", "ნიღაბი", maskStatus, maskTint, Modifier.weight(1f))
+
+            val firstRow = advice.tiles.take(2)
+            val secondRow = advice.tiles.drop(2).take(2)
+            if (firstRow.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    firstRow.forEach { t ->
+                        RecMiniTile(t.emoji, t.title, t.value, toneColor(t.tone), Modifier.weight(1f))
+                    }
+                    repeat(2 - firstRow.size) { Spacer(modifier = Modifier.weight(1f)) }
+                }
+            }
+            if (secondRow.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    secondRow.forEach { t ->
+                        RecMiniTile(t.emoji, t.title, t.value, toneColor(t.tone), Modifier.weight(1f))
+                    }
+                    repeat(2 - secondRow.size) { Spacer(modifier = Modifier.weight(1f)) }
+                }
             }
 
             Surface(

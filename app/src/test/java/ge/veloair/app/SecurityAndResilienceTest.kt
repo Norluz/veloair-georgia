@@ -10,6 +10,9 @@ import ge.veloair.app.data.LiveCrowdRadar
 import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.SafeHttpClient
+import ge.veloair.app.data.StationData
+import ge.veloair.app.data.UserContextAdvisor
+import ge.veloair.app.data.UserContextMode
 import ge.veloair.app.data.WalkingAdvisor
 import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.ui.components.AtmosphereMode
@@ -209,5 +212,36 @@ class SecurityAndResilienceTest {
         assertTrue(result.last().isRecommended)
         assertFalse(result.first().isNow)
         assertTrue(result.all { it.isRecommended == (it.score >= 65) })
+    }
+
+    @Test
+    fun userContextAdvisorReturnsTailoredTilesForAllModes() {
+        val cleanMap = mapOf(
+            PollutantType.PM25 to PollutantReading(PollutantType.PM25, 5.0, null, AqiLevel.GOOD, emptyList()),
+            PollutantType.NO2 to PollutantReading(PollutantType.NO2, 15.0, null, AqiLevel.GOOD, emptyList())
+        )
+        val poorMap = mapOf(
+            PollutantType.PM25 to PollutantReading(PollutantType.PM25, 65.0, null, AqiLevel.POOR, emptyList()),
+            PollutantType.NO2 to PollutantReading(PollutantType.NO2, 220.0, null, AqiLevel.POOR, emptyList()),
+            PollutantType.O3 to PollutantReading(PollutantType.O3, 190.0, null, AqiLevel.MODERATE, emptyList())
+        )
+        fun sampleStation(map: Map<PollutantType, PollutantReading>, level: AqiLevel): StationData {
+            val c = CyclingAdvisor.assess(map)
+            val w = WalkingAdvisor.assess(map, c.bestWindowKa)
+            return StationData(1, "TST", 1, "თბილისი", "ტესტი", 41.7, 44.8, 450, map, level, null, c, w)
+        }
+        val cleanSt = sampleStation(cleanMap, AqiLevel.GOOD)
+        val poorSt = sampleStation(poorMap, AqiLevel.POOR)
+
+        for (mode in UserContextMode.entries) {
+            val a1 = UserContextAdvisor.buildAdvice(mode, cleanSt, null)
+            val a2 = UserContextAdvisor.buildAdvice(mode, poorSt, null)
+            assertEquals(4, a1.tiles.size)
+            assertEquals(4, a2.tiles.size)
+            assertTrue(a1.headlineKa.isNotBlank() && a1.summaryKa.isNotBlank() && a1.mascotEmoji.isNotBlank())
+            assertTrue(a2.headlineKa.isNotBlank() && a2.summaryKa.isNotBlank() && a2.mascotEmoji.isNotBlank())
+            assertTrue(a1.tiles.all { it.title.isNotBlank() && it.value.isNotBlank() })
+            assertTrue(a2.tiles.all { it.title.isNotBlank() && it.value.isNotBlank() })
+        }
     }
 }

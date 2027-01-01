@@ -30,6 +30,7 @@ import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.PreferredActivity
 import ge.veloair.app.data.SensitivityProfile
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.UserContextMode
 import ge.veloair.app.data.UserProfile
 import ge.veloair.app.data.UserProfileStore
 import ge.veloair.app.data.WeatherApi
@@ -100,7 +101,9 @@ data class AirUiState(
     val userLatLon: Pair<Double, Double>? = null,
     val userLocationStation: StationData? = null,
     val liveUserActivity: LiveUserActivity = LiveUserActivity.NONE,
-    val crowdSummary: LiveCrowdSummary? = null
+    val crowdSummary: LiveCrowdSummary? = null,
+    val userContextMode: UserContextMode = UserContextMode.HOME,
+    val showContextPicker: Boolean = true
 ) {
     val cities: List<String> by lazy {
         val official = stations.map { it.cityKa }.distinct().sortedWith(
@@ -295,6 +298,25 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setActivityMode(mode: ActivityMode) {
         _uiState.update { it.copy(activityMode = mode) }
+    }
+
+    fun selectUserContext(mode: UserContextMode) {
+        val mappedActivity = if (mode == UserContextMode.WALKING) ActivityMode.WALKING else ActivityMode.CYCLING
+        _uiState.update {
+            it.copy(
+                userContextMode = mode,
+                showContextPicker = false,
+                activityMode = mappedActivity
+            )
+        }
+    }
+
+    fun openContextPicker() {
+        _uiState.update { it.copy(showContextPicker = true) }
+    }
+
+    fun dismissContextPicker() {
+        _uiState.update { it.copy(showContextPicker = false) }
     }
 
     fun selectCity(city: String) {
