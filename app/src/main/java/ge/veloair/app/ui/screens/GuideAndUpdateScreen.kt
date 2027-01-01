@@ -66,6 +66,7 @@ import ge.veloair.app.alerts.VeloNotificationHelper
 import ge.veloair.app.data.AlertSettings
 import ge.veloair.app.data.AqiLevel
 import ge.veloair.app.data.PollutantType
+import ge.veloair.app.data.SafeHttpClient
 import ge.veloair.app.data.nowGeorgia
 import ge.veloair.app.ui.UpdateUiState
 import ge.veloair.app.ui.theme.VeloColors
@@ -520,10 +521,11 @@ private fun AntigravityBugReportCard(selectedCity: String) {
 
     fun buildReportBody(): String {
         val nowStr = nowGeorgia().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
+        val safeDetails = SafeHttpClient.sanitizeInput(detailsInput, 1500)
         return buildString {
             appendLine("### კატეგორია: $selectedCategory")
             appendLine()
-            appendLine(detailsInput.trim().ifBlank { "აღწერა არ არის მითითებული" })
+            appendLine(safeDetails.ifBlank { "აღწერა არ არის მითითებული" })
             appendLine()
             appendLine("---")
             appendLine("**ავტომატური დიაგნოსტიკა (Antigravity Fix):**")
@@ -632,7 +634,8 @@ private fun AntigravityBugReportCard(selectedCity: String) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
-                        val issueTitle = "[${selectedCategory}] " + titleInput.trim().ifBlank { "მომხმარებლის რეპორტი" }
+                        val safeTitle = SafeHttpClient.sanitizeInput(titleInput, 120)
+                        val issueTitle = "[${selectedCategory}] " + safeTitle.ifBlank { "მომხმარებლის რეპორტი" }
                         val issueBody = buildReportBody()
                         val url = "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/issues/new" +
                             "?title=${URLEncoder.encode(issueTitle, "UTF-8")}" +
@@ -659,7 +662,8 @@ private fun AntigravityBugReportCard(selectedCity: String) {
 
                 OutlinedButton(
                     onClick = {
-                        val fullText = "[$selectedCategory] ${titleInput.trim()}\n\n${buildReportBody()}"
+                        val safeTitle = SafeHttpClient.sanitizeInput(titleInput, 120)
+                        val fullText = "[$selectedCategory] $safeTitle\n\n${buildReportBody()}"
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText("ihaeri_bug_report", fullText))
                         statusMsg = "დაკოპირდა! შეგიძლიათ პირდაპირ ჩასვათ Antigravity-ში."

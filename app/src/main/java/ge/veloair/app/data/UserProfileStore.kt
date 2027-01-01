@@ -64,10 +64,12 @@ class UserProfileStore(context: Context) {
     }
 
     fun signIn(name: String, email: String): UserProfile {
+        val cleanName = SafeHttpClient.sanitizeInput(name, 60)
+        val cleanEmail = SafeHttpClient.sanitizeInput(email, 100)
         prefs.edit()
             .putBoolean(KEY_SIGNED_IN, true)
-            .putString(KEY_NAME, name.trim())
-            .putString(KEY_EMAIL, email.trim())
+            .putString(KEY_NAME, cleanName)
+            .putString(KEY_EMAIL, cleanEmail)
             .apply()
         return load()
     }
@@ -96,12 +98,13 @@ class UserProfileStore(context: Context) {
 
     fun addActivityLog(typeKa: String, cityKa: String, score: Int, tempC: Double?): UserProfile {
         val current = load().activityLogs.toMutableList()
+        val cleanTemp = tempC?.takeIf { it.isFinite() }
         val entry = ActivityLogEntry(
             id = System.currentTimeMillis(),
-            typeKa = typeKa,
-            cityKa = cityKa,
-            score = score,
-            tempC = tempC,
+            typeKa = SafeHttpClient.sanitizeInput(typeKa, 40).ifBlank { "გასვლა" },
+            cityKa = SafeHttpClient.sanitizeInput(cityKa, 40).ifBlank { "თბილისი" },
+            score = score.coerceIn(0, 100),
+            tempC = cleanTemp,
             timestampKa = nowGeorgia().format(DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm"))
         )
         current.add(0, entry)

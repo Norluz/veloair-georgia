@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ge.veloair.app.data.AqiLevel
 import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.LiveCrowdSummary
@@ -81,6 +82,7 @@ import ge.veloair.app.ui.components.AtmosphereMode
 import ge.veloair.app.ui.components.AtmosphericBackdropAnimation
 import ge.veloair.app.ui.components.resolveLiveAtmosphere
 import ge.veloair.app.ui.theme.VeloColors
+import kotlinx.coroutines.flow.StateFlow
 
 private fun airVisualBannerColor(level: AqiLevel): Color = when (level) {
     AqiLevel.GOOD -> Color(0xFF10B981)
@@ -103,6 +105,7 @@ private fun premiumHeroGradient(level: AqiLevel): Brush = when (level) {
 @Composable
 fun HomeScreen(
     state: AirUiState,
+    liveClockFlow: StateFlow<String>,
     onSelectCity: (String) -> Unit,
     onSelectStation: (StationData) -> Unit,
     onSelectMode: (ActivityMode) -> Unit,
@@ -164,7 +167,7 @@ fun HomeScreen(
                     AirVisualHeroCard(
                         station = station,
                         weather = state.weather,
-                        liveClockKa = state.liveClockKa,
+                        liveClockFlow = liveClockFlow,
                         isFavorite = station.code in state.userProfile.favoriteStationCodes,
                         onToggleFavorite = { onToggleFavorite(station.code) },
                         onOpenDetails = { onOpenDetails(station) }
@@ -252,7 +255,7 @@ fun HomeScreen(
 private fun AirVisualHeroCard(
     station: StationData,
     weather: WeatherSnapshot?,
-    liveClockKa: String,
+    liveClockFlow: StateFlow<String>,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onOpenDetails: () -> Unit
@@ -367,10 +370,9 @@ private fun AirVisualHeroCard(
                                         .clip(CircleShape)
                                         .background(Color(0xFFA7F3D0))
                                 )
-                                Text(
-                                    text = if (liveClockKa.isNotBlank()) "LIVE $liveClockKa" else station.lastUpdated.formatGeorgiaTime(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White
+                                LiveClockText(
+                                    liveClockFlow = liveClockFlow,
+                                    fallbackText = station.lastUpdated.formatGeorgiaTime()
                                 )
                             }
                         }
@@ -530,6 +532,19 @@ private fun AirVisualHeroCard(
             }
         }
     }
+}
+
+@Composable
+private fun LiveClockText(
+    liveClockFlow: StateFlow<String>,
+    fallbackText: String
+) {
+    val liveClockKa by liveClockFlow.collectAsStateWithLifecycle()
+    Text(
+        text = if (liveClockKa.isNotBlank()) "LIVE $liveClockKa" else fallbackText,
+        style = MaterialTheme.typography.labelSmall,
+        color = Color.White
+    )
 }
 
 @Composable

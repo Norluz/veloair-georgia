@@ -29,6 +29,10 @@ object DeviceLocationHelper {
         return fine || coarse
     }
 
+    private fun isValidNonZeroLocation(lat: Double, lon: Double): Boolean {
+        return SafeHttpClient.isValidGeoCoord(lat, lon) && !(lat == 0.0 && lon == 0.0)
+    }
+
     @SuppressLint("MissingPermission")
     suspend fun getCurrentLocation(context: Context): Pair<Double, Double>? {
         if (!hasLocationPermission(context)) return null
@@ -43,6 +47,7 @@ object DeviceLocationHelper {
         var bestLast: Location? = null
         for (p in providers) {
             val loc = runCatching { lm.getLastKnownLocation(p) }.getOrNull() ?: continue
+            if (!isValidNonZeroLocation(loc.latitude, loc.longitude)) continue
             if (bestLast == null || loc.time > bestLast.time) {
                 bestLast = loc
             }
@@ -73,7 +78,9 @@ object DeviceLocationHelper {
                                 ContextCompat.getMainExecutor(context)
                             ) { location ->
                                 if (cont.isActive) {
-                                    cont.resume(location?.let { it.latitude to it.longitude })
+                                    val pair = location?.takeIf { isValidNonZeroLocation(it.latitude, it.longitude) }
+                                        ?.let { it.latitude to it.longitude }
+                                    cont.resume(pair)
                                 }
                             }
                         } catch (_: Exception) {
@@ -83,7 +90,11 @@ object DeviceLocationHelper {
                         val listener = object : LocationListener {
                             override fun onLocationChanged(location: Location) {
                                 runCatching { lm.removeUpdates(this) }
-                                if (cont.isActive) cont.resume(location.latitude to location.longitude)
+                                if (cont.isActive) {
+                                    val pair = location.takeIf { isValidNonZeroLocation(it.latitude, it.longitude) }
+                                        ?.let { it.latitude to it.longitude }
+                                    cont.resume(pair)
+                                }
                             }
                         }
                         try {

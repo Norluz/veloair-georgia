@@ -19,6 +19,7 @@ import ge.veloair.app.data.WeatherApi
 import ge.veloair.app.data.nowGeorgia
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 
@@ -39,8 +40,12 @@ class IhaeriWidgetProvider : AppWidgetProvider() {
     }
 
     private fun refreshFromNetwork(context: Context) {
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastRefreshMs < REFRESH_COOLDOWN_MS) return
+        lastRefreshMs = nowMs
+
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        widgetScope.launch {
             try {
                 val prefs = AlertPreferences(context)
                 val city = prefs.getSelectedCity()
@@ -81,6 +86,11 @@ class IhaeriWidgetProvider : AppWidgetProvider() {
     companion object {
         private const val ACTION_WIDGET_REFRESH = "ge.veloair.app.ACTION_WIDGET_REFRESH"
         private const val PREFS_WIDGET = "ihaeri_widget_cache"
+        private const val REFRESH_COOLDOWN_MS = 15_000L
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        @Volatile
+        private var lastRefreshMs = 0L
 
         fun saveWidgetSnapshot(
             context: Context,

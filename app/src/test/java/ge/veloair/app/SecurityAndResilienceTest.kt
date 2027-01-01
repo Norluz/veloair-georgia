@@ -10,6 +10,9 @@ import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.SafeHttpClient
 import ge.veloair.app.data.WalkingAdvisor
+import ge.veloair.app.data.WeatherSnapshot
+import ge.veloair.app.ui.components.AtmosphereMode
+import ge.veloair.app.ui.components.resolveLiveAtmosphere
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -98,5 +101,83 @@ class SecurityAndResilienceTest {
         val level = LiveCrowdRadar.estimateUrbanBusyness(null, null, 0)
         assertTrue(level.labelKa.isNotBlank())
         assertTrue(EmojiHelper.weatherEmoji(0).isNotBlank())
+    }
+
+    @Test
+    fun sanitizeFileTokenBlocksPathTraversal() {
+        val traversal1 = SafeHttpClient.sanitizeFileToken("../../evil.apk")
+        assertFalse(traversal1.contains("/"))
+        assertFalse(traversal1.contains(".."))
+
+        val traversal2 = SafeHttpClient.sanitizeFileToken("3.2.0/../foo")
+        assertFalse(traversal2.contains("/"))
+        assertFalse(traversal2.contains(".."))
+
+        val traversal3 = SafeHttpClient.sanitizeFileToken("..\\windows\\path")
+        assertFalse(traversal3.contains("\\"))
+        assertFalse(traversal3.contains(".."))
+
+        assertEquals("3.2.1", SafeHttpClient.sanitizeFileToken("3.2.1"))
+    }
+
+    @Test
+    fun trustedRepoReleaseUrlEnforcesRepoAndHttps() {
+        assertTrue(
+            SafeHttpClient.isTrustedRepoReleaseUrl(
+                "https://github.com/Norluz/veloair-georgia/releases/download/v3.2.1/ihaeri-v3.2.1.apk",
+                "Norluz",
+                "veloair-georgia"
+            )
+        )
+        assertTrue(
+            SafeHttpClient.isTrustedRepoReleaseUrl(
+                "https://objects.githubusercontent.com/github-production-release-asset/ihaeri.apk",
+                "Norluz",
+                "veloair-georgia"
+            )
+        )
+        // Spoofed repo or HTTP downgrade MUST be rejected
+        assertFalse(
+            SafeHttpClient.isTrustedRepoReleaseUrl(
+                "https://github.com/evil/veloair-georgia/releases/download/v9/a.apk",
+                "Norluz",
+                "veloair-georgia"
+            )
+        )
+        assertFalse(
+            SafeHttpClient.isTrustedRepoReleaseUrl(
+                "http://github.com/Norluz/veloair-georgia/releases/download/v3.2.1/ihaeri-v3.2.1.apk",
+                "Norluz",
+                "veloair-georgia"
+            )
+        )
+        assertFalse(
+            SafeHttpClient.isTrustedRepoReleaseUrl(
+                "https://github.com/Norluz/veloair-georgia/raw/main/evil.apk",
+                "Norluz",
+                "veloair-georgia"
+            )
+        )
+    }
+
+    @Test
+    fun resolveLiveAtmosphereMapsWeatherAndAqi() {
+        fun sampleWeather(code: Int, wind: Double = 5.0) = WeatherSnapshot(
+            temperatureC = 14.0,
+            feelsLikeC = 13.0,
+            humidityPct = 60,
+            windKmh = wind,
+            weatherCode = code,
+            conditionKa = "",
+            tempDeltaNext3h = 0.0,
+            tempDeltaPast3h = 0.0,
+            rainNext3hMm = 0.0,
+            observedAtKa = ""
+        )
+        assertEquals(AtmosphereMode.RAIN, resolveLiveAtmosphere(sampleWeather(61), AqiLevel.GOOD))
+        assertEquals(AtmosphereMode.SNOW, resolveLiveAtmosphere(sampleWeather(73), AqiLevel.GOOD))
+        assertEquals(AtmosphereMode.BAD_AIR, resolveLiveAtmosphere(sampleWeather(0), AqiLevel.POOR))
+        assertEquals(AtmosphereMode.WIND, resolveLiveAtmosphere(sampleWeather(1, wind = 20.0), AqiLevel.GOOD))
+        assertEquals(AtmosphereMode.CLEAR_FRESH, resolveLiveAtmosphere(sampleWeather(0, wind = 4.0), AqiLevel.GOOD))
     }
 }

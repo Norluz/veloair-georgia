@@ -7,6 +7,9 @@ import android.media.AudioTrack
 import android.media.RingtoneManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.exp
@@ -32,9 +35,11 @@ enum class AlertSoundPreset(
 
 object AlertSoundManager {
 
-    private val audioScope = CoroutineScope(Dispatchers.IO)
+    private val audioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var playJob: Job? = null
 
     fun play(context: Context, preset: AlertSoundPreset) {
+        playJob?.cancel()
         when (preset) {
             AlertSoundPreset.SILENT -> return
             AlertSoundPreset.SYSTEM -> {
@@ -43,20 +48,20 @@ object AlertSoundManager {
                     RingtoneManager.getRingtone(context.applicationContext, uri)?.play()
                 }
             }
-            AlertSoundPreset.BREEZE -> audioScope.launch {
+            AlertSoundPreset.BREEZE -> playJob = audioScope.launch {
                 playSynthesizedChime(
                     notes = listOf(523.25 to 140, 659.25 to 140, 783.99 to 260),
                     decayRate = 5.5
                 )
             }
-            AlertSoundPreset.BIKE_BELL -> audioScope.launch {
+            AlertSoundPreset.BIKE_BELL -> playJob = audioScope.launch {
                 playSynthesizedChime(
                     notes = listOf(2150.0 to 130, 0.0 to 55, 2150.0 to 240),
                     decayRate = 10.0,
                     overtoneRatio = 2.02
                 )
             }
-            AlertSoundPreset.URGENT -> audioScope.launch {
+            AlertSoundPreset.URGENT -> playJob = audioScope.launch {
                 playSynthesizedChime(
                     notes = listOf(980.0 to 110, 0.0 to 50, 1280.0 to 110, 0.0 to 50, 980.0 to 150),
                     decayRate = 3.5
@@ -65,12 +70,13 @@ object AlertSoundManager {
         }
     }
 
-    private fun playSynthesizedChime(
+    private suspend fun playSynthesizedChime(
         notes: List<Pair<Double, Int>>,
         decayRate: Double,
         overtoneRatio: Double = 1.5
     ) {
-        runCatching {
+        var track: AudioTrack? = null
+        try {
             val sampleRate = 22050
             val totalMs = notes.sumOf { it.second }
             val totalSamples = (sampleRate * totalMs) / 1000
@@ -94,7 +100,7 @@ object AlertSoundManager {
                 offset += count
             }
 
-            val track = AudioTrack.Builder()
+            track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_NOTIFICATION)
@@ -114,9 +120,12 @@ object AlertSoundManager {
 
             track.write(pcm, 0, pcm.size)
             track.play()
-            Thread.sleep((totalMs + 120).toLong())
-            track.stop()
-            track.release()
+            delay((totalMs + 120).toLong())
+        } finally {
+            track?.let {
+                runCatching { it.stop() }
+                runCatching { it.release() }
+            }
         }
     }
 }

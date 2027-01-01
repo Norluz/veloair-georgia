@@ -32,8 +32,8 @@ fun ChangeAlertPopup(
     if (alert == null) return
 
     val accent = when (alert.severity) {
-        AlertSeverity.CRITICAL -> Color(0xFFFA504F)
-        AlertSeverity.WARNING -> Color(0xFFF0E641)
+        AlertSeverity.CRITICAL -> Color(0xFFDC2626)
+        AlertSeverity.WARNING -> Color(0xFFD97706)
         AlertSeverity.INFO -> VeloColors.AccentTeal
     }
 
@@ -81,7 +81,7 @@ fun ChangeAlertPopup(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accent,
-                    contentColor = if (alert.severity == AlertSeverity.CRITICAL) Color.White else VeloColors.Background
+                    contentColor = Color.White
                 )
             ) {
                 Text("გასაგებია", style = MaterialTheme.typography.labelLarge)

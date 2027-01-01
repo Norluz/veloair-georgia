@@ -2,13 +2,10 @@ package ge.veloair.app.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 data class HourlyForecastItem(
@@ -73,11 +70,6 @@ data class ChangeAlert(
 )
 
 object WeatherApi {
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
 
     suspend fun fetchWeather(lat: Double, lon: Double): WeatherSnapshot? = withContext(Dispatchers.IO) {
         if (!SafeHttpClient.isValidGeoCoord(lat, lon)) return@withContext null

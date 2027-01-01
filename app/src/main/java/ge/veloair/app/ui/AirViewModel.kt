@@ -36,6 +36,8 @@ import ge.veloair.app.data.WeatherApi
 import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.data.nowGeorgia
 import ge.veloair.app.widget.IhaeriWidgetProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,8 +100,7 @@ data class AirUiState(
     val userLatLon: Pair<Double, Double>? = null,
     val userLocationStation: StationData? = null,
     val liveUserActivity: LiveUserActivity = LiveUserActivity.NONE,
-    val crowdSummary: LiveCrowdSummary? = null,
-    val liveClockKa: String = ""
+    val crowdSummary: LiveCrowdSummary? = null
 ) {
     val cities: List<String> by lazy {
         val official = stations.map { it.cityKa }.distinct().sortedWith(
@@ -165,29 +166,53 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     )
     val uiState: StateFlow<AirUiState> = _uiState.asStateFlow()
 
+    private val _liveClockKa = MutableStateFlow("")
+    val liveClockKa: StateFlow<String> = _liveClockKa.asStateFlow()
+
+    private val isAppInForeground = MutableStateFlow(true)
+    private var stationsJob: Job? = null
+    private var weatherJob: Job? = null
+    private var locationJob: Job? = null
+    private var detailsJob: Job? = null
+
     init {
         VeloNotificationHelper.ensureChannel(application)
         VeloNotificationHelper.schedulePeriodicChecks(application)
+        viewModelScope.launch(Dispatchers.IO) {
+            AppUpdater.cleanupOldApks(application)
+        }
         loadStations(isManualRefresh = false)
         checkForAppUpdate(userInitiated = false)
         startAutoRefreshLoop()
     }
 
+    fun setAppInForeground(inForeground: Boolean) {
+        val wasInBackground = !isAppInForeground.value
+        isAppInForeground.value = inForeground
+        if (inForeground) {
+            _liveClockKa.value = nowGeorgia().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+            if (wasInBackground && !_uiState.value.isLoading && !_uiState.value.isRefreshing) {
+                loadStations(isManualRefresh = true)
+            }
+        }
+    }
+
     private fun startAutoRefreshLoop() {
-        // Live 1-second Georgia clock ticker
+        // Live 1-second Georgia clock ticker (only ticks in foreground)
         viewModelScope.launch {
             val secFmt = DateTimeFormatter.ofPattern("HH:mm:ss")
             while (true) {
-                val nowText = nowGeorgia().format(secFmt)
-                _uiState.update { it.copy(liveClockKa = nowText) }
+                if (isAppInForeground.value) {
+                    _liveClockKa.value = nowGeorgia().format(secFmt)
+                }
                 delay(1000L)
             }
         }
-        // Automatic live data sync every 30 seconds while app is open
+        // Automatic live data sync every 30 seconds while app is in foreground
         viewModelScope.launch {
             while (true) {
                 delay(30_000L)
-                if (!_uiState.value.isLoading && !_uiState.value.isRefreshing) {
+                if (isAppInForeground.value && !_uiState.value.isLoading && !_uiState.value.isRefreshing) {
                     loadStations(isManualRefresh = true)
                 }
             }
@@ -195,7 +220,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadStations(isManualRefresh: Boolean = true) {
-        viewModelScope.launch {
+        stationsJob?.cancel()
+        stationsJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isLoading = !isManualRefresh && it.stations.isEmpty(),
@@ -277,7 +303,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun fetchWeatherAndCheckAlerts(station: StationData) {
-        viewModelScope.launch {
+        weatherJob?.cancel()
+        weatherJob = viewModelScope.launch {
             val prevTemp = alertPrefs.getLastTempC()
             val prevAqi = alertPrefs.getLastAqiRank()
             val weather = WeatherApi.fetchWeather(station.lat, station.lon)
@@ -432,7 +459,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshUserLocation(switchToMyLocation: Boolean = true) {
-        viewModelScope.launch {
+        locationJob?.cancel()
+        locationJob = viewModelScope.launch {
             val coords = DeviceLocationHelper.getCurrentLocation(getApplication()) ?: return@launch
             val (lat, lon) = coords
             val stations = _uiState.value.stations
@@ -513,10 +541,11 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openStationDetails(station: StationData) {
+        detailsJob?.cancel()
         _uiState.update {
             it.copy(stationDetails = StationDetailsState(station = station, isLoading = true))
         }
-        viewModelScope.launch {
+        detailsJob = viewModelScope.launch {
             try {
                 // If synthetic/GPS station, resolve nearest official air.gov.ge station for 30d/365d charts
                 val queryCode = if (station.code == "EST" || station.code == "GPS") {

@@ -2,12 +2,9 @@ package ge.veloair.app.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 data class GeoPlaceResult(
     val displayNameKa: String,
@@ -17,11 +14,6 @@ data class GeoPlaceResult(
 )
 
 object PlaceGeocoder {
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .build()
 
     suspend fun searchInGeorgia(query: String): List<GeoPlaceResult> = withContext(Dispatchers.IO) {
         val trimmed = SafeHttpClient.sanitizeInput(query, 120)

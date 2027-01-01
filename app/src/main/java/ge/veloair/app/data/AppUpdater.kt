@@ -33,7 +33,8 @@ class AppUpdater {
 
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@withContext null
-            val body = resp.body?.string() ?: return@withContext null
+            val respBody = resp.body ?: return@withContext null
+            val body = SafeHttpClient.readBoundedUtf8(respBody, 512L * 1024L)
             val json = JSONObject(body)
             val tag = json.optString("tag_name", "").trim()
             val cleanRemote = tag.removePrefix("v").removePrefix("V")
@@ -56,6 +57,9 @@ class AppUpdater {
                 }
             }
             if (apkUrl.isBlank()) return@withContext null
+            if (!SafeHttpClient.isTrustedRepoReleaseUrl(apkUrl, BuildConfig.GITHUB_OWNER, BuildConfig.GITHUB_REPO)) {
+                return@withContext null
+            }
 
             val publishedRaw = json.optString("published_at", "")
             val publishedKa = try {
@@ -85,10 +89,18 @@ class AppUpdater {
         onProgress: (Float) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val apkFile = File(updatesDir, "ihaeri-${SafeHttpClient.sanitizeInput(release.versionName, 24)}.apk")
+        // Remove stale APK downloads so old builds don't waste storage
+        updatesDir.listFiles()?.filter { it.extension.equals("apk", ignoreCase = true) }?.forEach {
+            runCatching { it.delete() }
+        }
+        val safeVersion = SafeHttpClient.sanitizeFileToken(release.versionName, 24).ifBlank { "update" }
+        val apkFile = File(updatesDir, "ihaeri-$safeVersion.apk")
+        if (!apkFile.canonicalPath.startsWith(updatesDir.canonicalPath + File.separator)) {
+            throw SecurityException("არავალიდური ფაილის გზა")
+        }
         if (apkFile.exists()) apkFile.delete()
 
-        if (!SafeHttpClient.isTrustedGithubUrl(release.apkDownloadUrl)) {
+        if (!SafeHttpClient.isTrustedRepoReleaseUrl(release.apkDownloadUrl, BuildConfig.GITHUB_OWNER, BuildConfig.GITHUB_REPO)) {
             throw SecurityException("არასანდო განახლების ბმული დაბლოკილია")
         }
 
@@ -208,6 +220,19 @@ class AppUpdater {
     }
 
     companion object {
+        fun cleanupOldApks(context: Context, maxAgeMs: Long = 24L * 60L * 60L * 1000L) {
+            runCatching {
+                val updatesDir = File(context.cacheDir, "updates")
+                if (!updatesDir.exists()) return
+                val cutoff = System.currentTimeMillis() - maxAgeMs
+                updatesDir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.extension.equals("apk", ignoreCase = true) && file.lastModified() < cutoff) {
+                        file.delete()
+                    }
+                }
+            }
+        }
+
         fun isNewerVersion(remote: String, current: String): Boolean {
             val rParts = remote.split(".").mapNotNull { it.toIntOrNull() }
             val cParts = current.split(".").mapNotNull { it.toIntOrNull() }

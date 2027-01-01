@@ -17,7 +17,7 @@ object SafeHttpClient {
         .callTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(false) // Block HTTPS -> HTTP downgrade redirects
-        .addInterceptor { chain ->
+        .addNetworkInterceptor { chain ->
             val req = chain.request()
             if (!req.url.isHttps) {
                 throw SecurityException("არაუსაფრთხო HTTP კავშირი დაბლოკილია")
@@ -59,7 +59,49 @@ object SafeHttpClient {
         }.getOrDefault(false)
     }
 
+    fun isTrustedRepoReleaseUrl(url: String?, owner: String, repo: String): Boolean {
+        if (url.isNullOrBlank()) return false
+        return runCatching {
+            val uri = URI(url)
+            if (!uri.scheme.equals("https", ignoreCase = true)) return@runCatching false
+            val host = uri.host?.trim()?.lowercase().orEmpty()
+            val path = uri.rawPath.orEmpty().lowercase()
+            val expectedPrefix = "/${owner.lowercase()}/${repo.lowercase()}/releases/"
+            when {
+                host == "github.com" -> path.startsWith(expectedPrefix)
+                host == "objects.githubusercontent.com" ||
+                    host == "release-assets.githubusercontent.com" ||
+                    host.endsWith(".githubusercontent.com") -> true
+                else -> false
+            }
+        }.getOrDefault(false)
+    }
+
+    fun readBoundedUtf8(body: okhttp3.ResponseBody, maxBytes: Long): String {
+        val contentLength = body.contentLength()
+        if (contentLength > maxBytes) {
+            throw SecurityException("პასუხის ზომა აღემატება დასაშვებ ლიმიტს")
+        }
+        body.byteStream().use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            var read: Int
+            while (input.read(buf).also { read = it } != -1) {
+                total += read
+                if (total > maxBytes) {
+                    throw SecurityException("პასუხის ზომა აღემატება დასაშვებ ლიმიტს")
+                }
+                out.write(buf, 0, read)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
+    }
+
     fun executeBoundedGet(url: String, userAgent: String, maxBytes: Long = MAX_JSON_BYTES): String {
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            throw SecurityException("არაუსაფრთხო HTTP კავშირი დაბლოკილია")
+        }
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
@@ -71,24 +113,7 @@ object SafeHttpClient {
                 throw IllegalStateException("სერვერის შეცდომა: HTTP ${resp.code}")
             }
             val body = resp.body ?: throw IllegalStateException("ცარიელი პასუხი სერვერიდან")
-            val contentLength = body.contentLength()
-            if (contentLength > maxBytes) {
-                throw SecurityException("პასუხის ზომა აღემატება დასაშვებ ლიმიტს")
-            }
-            body.byteStream().use { input ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(16 * 1024)
-                var total = 0L
-                var read: Int
-                while (input.read(buf).also { read = it } != -1) {
-                    total += read
-                    if (total > maxBytes) {
-                        throw SecurityException("პასუხის ზომა აღემატება დასაშვებ ლიმიტს")
-                    }
-                    out.write(buf, 0, read)
-                }
-                return out.toString(Charsets.UTF_8.name())
-            }
+            return readBoundedUtf8(body, maxBytes)
         }
     }
 
@@ -96,6 +121,14 @@ object SafeHttpClient {
         return raw
             .filter { ch -> ch == '\n' || ch >= ' ' }
             .trim()
+            .take(maxLen)
+    }
+
+    fun sanitizeFileToken(raw: String, maxLen: Int = 24): String {
+        return raw
+            .replace(Regex("[^0-9A-Za-z._-]"), "")
+            .trimStart('.')
+            .replace("..", "")
             .take(maxLen)
     }
 

@@ -57,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import ge.veloair.app.data.PreferredActivity
 import ge.veloair.app.data.SensitivityProfile
@@ -82,8 +81,8 @@ fun ProfileSheet(
 
     var nameInput by remember(profile.name) { mutableStateOf(profile.name) }
     var emailInput by remember(profile.email) { mutableStateOf(profile.email) }
-    var passInput by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
+    val emailRegex = remember { Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$") }
 
     val favoriteStations = remember(state.stations, profile.favoriteStationCodes) {
         state.stations.filter { it.code in profile.favoriteStationCodes }
@@ -191,12 +190,12 @@ fun ProfileSheet(
                                 }
                             } else {
                                 Text(
-                                    text = "ავტორიზაცია / პროფილის შექმნა",
+                                    text = "ლოკალური პროფილის შექმნა",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = VeloColors.TextPrimary
                                 )
                                 Text(
-                                    text = "პროფილი ინახავს თქვენს ჯანმრთელობის მგრძნობელობას, რჩეულ უბნებს და ველო/სეირნობის დღიურს.",
+                                    text = "მონაცემები ინახება მხოლოდ თქვენს მოწყობილობაზე: ჯანმრთელობის მგრძნობელობა, რჩეული უბნები და ველო/სეირნობის დღიური.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = VeloColors.TextSecondary
                                 )
@@ -228,21 +227,6 @@ fun ProfileSheet(
                                         unfocusedTextColor = VeloColors.TextPrimary
                                     )
                                 )
-                                OutlinedTextField(
-                                    value = passInput,
-                                    onValueChange = { passInput = it; authError = null },
-                                    label = { Text("პაროლი (მინ. 4 სიმბოლო)") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = VeloColors.AccentTeal,
-                                        unfocusedBorderColor = VeloColors.Border,
-                                        focusedTextColor = VeloColors.TextPrimary,
-                                        unfocusedTextColor = VeloColors.TextPrimary
-                                    )
-                                )
                                 if (authError != null) {
                                     Text(
                                         text = authError!!,
@@ -252,13 +236,12 @@ fun ProfileSheet(
                                 }
                                 Button(
                                     onClick = {
+                                        val cleanEmail = emailInput.trim()
                                         when {
                                             nameInput.trim().length < 2 -> authError = "შეიყვანეთ სახელი"
-                                            !emailInput.contains("@") -> authError = "შეიყვანეთ სწორი ელ-ფოსტა"
-                                            passInput.length < 4 -> authError = "პაროლი უნდა იყოს მინიმუმ 4 სიმბოლო"
+                                            !emailRegex.matches(cleanEmail) -> authError = "შეიყვანეთ სწორი ელ-ფოსტა"
                                             else -> {
-                                                onSignIn(nameInput, emailInput)
-                                                passInput = ""
+                                                onSignIn(nameInput, cleanEmail)
                                             }
                                         }
                                     },
@@ -269,7 +252,7 @@ fun ProfileSheet(
                                         contentColor = VeloColors.Background
                                     )
                                 ) {
-                                    Text("შესვლა / შენახვა", style = MaterialTheme.typography.labelLarge)
+                                    Text("პროფილის შენახვა", style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }
