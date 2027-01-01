@@ -90,6 +90,9 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Run automated security & resilience unit tests
+        run: gradle testReleaseUnitTest --no-daemon --stacktrace
+
       - name: Build signed release APK
         run: gradle assembleRelease --no-daemon --stacktrace
 
@@ -121,5 +124,5 @@ jobs:
           else
             gh release create "$TAG" "$APK" \
               --title "ihaeri $TAG" \
-              --notes "სიახლეები $TAG-ში: დაემატა ბაგებისა და პრობლემების გაგზავნის სექცია Antigravity-სთვის (ავტომატური დიაგნოსტიკით პირდაპირ GitHub Issues-ში), 12-საათიანი და 5-დღიანი სინქრონიზებული ამინდის პროგნოზი და უსაფრთხოების გამყარება."
+              --notes "უსაფრთხოების სრული ტესტირება და გამყარება $TAG: HTTPS-only + redirect downgrade დაცვა, APK ZIP ჰედერისა და ზომის ლიმიტის შემოწმება, 4 მბ JSON OOM/DoS დაცვა, Network Security Config (MITM დაცვა), კოორდინატების/მონაცემების ფაზინგ-ფილტრაცია და ავტომატური JUnit უსაფრთხოების ტესტები CI-ში."
           fi

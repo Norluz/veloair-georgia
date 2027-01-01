@@ -92,33 +92,27 @@ class AirGovApi {
         }
 
     private fun executeGet(url: String): String {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "VeloAirGeorgia/1.0 (Android; air.gov.ge client)")
-            .header("Accept", "application/json")
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("სერვერის შეცდომა: HTTP ${resp.code}")
-            }
-            return resp.body?.string() ?: throw IllegalStateException("ცარიელი პასუხი სერვერიდან")
-        }
+        return SafeHttpClient.executeBoundedGet(
+            url = url,
+            userAgent = "ihaeri/1.9 (Android; air.gov.ge client)"
+        )
     }
 
     private fun parseStationsJson(raw: String): List<StationData> {
         val arr = JSONArray(raw)
         val result = mutableListOf<StationData>()
+        val maxStations = minOf(arr.length(), 500)
 
-        for (i in 0 until arr.length()) {
+        for (i in 0 until maxStations) {
             val obj = arr.optJSONObject(i) ?: continue
-            val code = obj.optString("code", "").trim()
+            val code = obj.optString("code", "").trim().take(32)
             if (code.isBlank()) continue
 
             val id = obj.optInt("id", i)
             val municipalityId = obj.optInt("municipality_id", 0)
             val lat = obj.optDouble("lat", Double.NaN)
             val lon = obj.optDouble("long", Double.NaN)
-            if (lat.isNaN() || lon.isNaN()) continue
+            if (!SafeHttpClient.isValidGeoCoord(lat, lon)) continue
 
             val elevRaw = obj.optString("elev", "").trim()
             val elev = elevRaw.toDoubleOrNull()?.toInt()
@@ -145,11 +139,12 @@ class AirGovApi {
 
                 val dataArr = eq.optJSONArray("data1hour_set") ?: JSONArray()
                 val points = mutableListOf<HourlyPoint>()
-                for (k in 0 until dataArr.length()) {
+                val maxPoints = minOf(dataArr.length(), 2000)
+                for (k in 0 until maxPoints) {
                     val dp = dataArr.optJSONObject(k) ?: continue
                     if (dp.isNull("value")) continue
                     val value = dp.optDouble("value", Double.NaN)
-                    if (value.isNaN()) continue
+                    if (!value.isFinite() || value < 0.0 || value > 100_000.0) continue
                     val dtStr = dp.optString("date_time", "")
                     val dt = parseGeorgiaDateTime(dtStr) ?: continue
                     points.add(HourlyPoint(dt, value))

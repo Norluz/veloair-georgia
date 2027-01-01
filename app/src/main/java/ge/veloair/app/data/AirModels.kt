@@ -168,7 +168,7 @@ enum class PollutantType(
     );
 
     fun evaluateLevel(value: Double?): AqiLevel {
-        if (value == null || value.isNaN() || value < 0) return AqiLevel.NO_DATA
+        if (value == null || !value.isFinite() || value < 0.0 || value > 100_000.0) return AqiLevel.NO_DATA
         return when {
             value <= goodMax -> AqiLevel.GOOD
             value <= fairMax -> AqiLevel.FAIR

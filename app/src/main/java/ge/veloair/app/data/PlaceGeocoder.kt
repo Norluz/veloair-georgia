@@ -24,71 +24,59 @@ object PlaceGeocoder {
         .build()
 
     suspend fun searchInGeorgia(query: String): List<GeoPlaceResult> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
+        val trimmed = SafeHttpClient.sanitizeInput(query, 120)
         if (trimmed.length < 2) return@withContext emptyList()
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         val url = "https://nominatim.openstreetmap.org/search" +
             "?q=$encoded&format=jsonv2&countrycodes=ge&limit=6&addressdetails=1&accept-language=ka"
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "VeloAirGeorgia/1.3 (Android; air quality app)")
-            .build()
         runCatching {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use emptyList()
-                val body = resp.body?.string() ?: return@use emptyList()
-                val arr = JSONArray(body)
-                val list = mutableListOf<GeoPlaceResult>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val lat = obj.optString("lat").toDoubleOrNull() ?: continue
-                    val lon = obj.optString("lon").toDoubleOrNull() ?: continue
-                    val name = obj.optString("name", "").trim()
-                    val full = obj.optString("display_name", "").trim()
-                    val parts = full.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                    val title = name.ifBlank { parts.firstOrNull() ?: trimmed }
-                    val sub = parts.drop(1).take(2).joinToString(", ")
-                    list.add(GeoPlaceResult(title, sub, lat, lon))
-                }
-                list
+            val body = SafeHttpClient.executeBoundedGet(url, "ihaeri/1.9 (Android; air quality app)")
+            val arr = JSONArray(body)
+            val list = mutableListOf<GeoPlaceResult>()
+            for (i in 0 until minOf(arr.length(), 10)) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                if (!SafeHttpClient.isValidGeoCoord(lat, lon)) continue
+                val name = obj.optString("name", "").trim()
+                val full = obj.optString("display_name", "").trim()
+                val parts = full.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                val title = name.ifBlank { parts.firstOrNull() ?: trimmed }
+                val sub = parts.drop(1).take(2).joinToString(", ")
+                list.add(GeoPlaceResult(title, sub, lat, lon))
             }
+            list
         }.getOrDefault(emptyList())
     }
 
     suspend fun reverseGeocodeKa(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
+        if (!SafeHttpClient.isValidGeoCoord(lat, lon)) return@withContext null
         val url = "https://nominatim.openstreetmap.org/reverse" +
             "?lat=$lat&lon=$lon&format=jsonv2&zoom=18&addressdetails=1&accept-language=ka"
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "VeloAirGeorgia/1.3 (Android; air quality app)")
-            .build()
         runCatching {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
-                val obj = JSONObject(body)
-                val name = obj.optString("name", "").trim()
-                val addr = obj.optJSONObject("address")
-                val road = addr?.optString("road", "")?.trim().orEmpty()
-                val house = addr?.optString("house_number", "")?.trim().orEmpty()
-                val suburb = addr?.optString("suburb", "")?.trim().orEmpty()
-                    .ifBlank { addr?.optString("neighbourhood", "")?.trim().orEmpty() }
-                val city = addr?.optString("city", "")?.trim().orEmpty()
-                    .ifBlank { addr?.optString("town", "")?.trim().orEmpty() }
-                    .ifBlank { addr?.optString("village", "")?.trim().orEmpty() }
+            val body = SafeHttpClient.executeBoundedGet(url, "ihaeri/1.9 (Android; air quality app)")
+            val obj = JSONObject(body)
+            val name = obj.optString("name", "").trim()
+            val addr = obj.optJSONObject("address")
+            val road = addr?.optString("road", "")?.trim().orEmpty()
+            val house = addr?.optString("house_number", "")?.trim().orEmpty()
+            val suburb = addr?.optString("suburb", "")?.trim().orEmpty()
+                .ifBlank { addr?.optString("neighbourhood", "")?.trim().orEmpty() }
+            val city = addr?.optString("city", "")?.trim().orEmpty()
+                .ifBlank { addr?.optString("town", "")?.trim().orEmpty() }
+                .ifBlank { addr?.optString("village", "")?.trim().orEmpty() }
 
-                val parts = mutableListOf<String>()
-                if (name.isNotBlank() && name != road) parts.add(name)
-                if (road.isNotBlank()) {
-                    parts.add(if (house.isNotBlank()) "$road №$house" else road)
-                }
-                if (suburb.isNotBlank() && !parts.contains(suburb)) parts.add(suburb)
-                if (city.isNotBlank() && parts.size < 2) parts.add(city)
-
-                parts.joinToString(", ").ifBlank {
-                    obj.optString("display_name", "").split(",").take(2).joinToString(", ").trim()
-                }.ifBlank { null }
+            val parts = mutableListOf<String>()
+            if (name.isNotBlank() && name != road) parts.add(name)
+            if (road.isNotBlank()) {
+                parts.add(if (house.isNotBlank()) "$road №$house" else road)
             }
+            if (suburb.isNotBlank() && !parts.contains(suburb)) parts.add(suburb)
+            if (city.isNotBlank() && parts.size < 2) parts.add(city)
+
+            parts.joinToString(", ").ifBlank {
+                obj.optString("display_name", "").split(",").take(2).joinToString(", ").trim()
+            }.ifBlank { null }
         }.getOrNull()
     }
 }

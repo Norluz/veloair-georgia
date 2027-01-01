@@ -20,11 +20,7 @@ import java.util.concurrent.TimeUnit
 
 class AppUpdater {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val client = SafeHttpClient.updaterClient
 
     suspend fun checkForUpdate(): AppReleaseInfo? = withContext(Dispatchers.IO) {
         val url = "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
@@ -88,23 +84,16 @@ class AppUpdater {
         onProgress: (Float) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val apkFile = File(updatesDir, "veloair-${release.versionName}.apk")
+        val apkFile = File(updatesDir, "ihaeri-${SafeHttpClient.sanitizeInput(release.versionName, 24)}.apk")
         if (apkFile.exists()) apkFile.delete()
 
-        val parsedUri = Uri.parse(release.apkDownloadUrl)
-        val host = parsedUri.host?.lowercase().orEmpty()
-        val allowedHosts = setOf(
-            "github.com",
-            "objects.githubusercontent.com",
-            "release-assets.githubusercontent.com"
-        )
-        if (parsedUri.scheme != "https" || host !in allowedHosts) {
+        if (!SafeHttpClient.isTrustedGithubUrl(release.apkDownloadUrl)) {
             throw SecurityException("არასანდო განახლების ბმული დაბლოკილია")
         }
 
         val req = Request.Builder()
             .url(release.apkDownloadUrl)
-            .header("User-Agent", "VeloAirGeorgia/${BuildConfig.VERSION_NAME}")
+            .header("User-Agent", "ihaeri/${BuildConfig.VERSION_NAME}")
             .build()
 
         client.newCall(req).execute().use { resp ->
@@ -113,6 +102,9 @@ class AppUpdater {
             }
             val body = resp.body ?: throw IllegalStateException("ცარიელი ფაილი")
             val total = body.contentLength().takeIf { it > 0 } ?: release.apkSizeBytes
+            if (total > SafeHttpClient.MAX_APK_BYTES) {
+                throw SecurityException("APK ფაილის ზომა აღემატება დასაშვებ ლიმიტს")
+            }
 
             body.byteStream().use { input ->
                 FileOutputStream(apkFile).use { output ->
@@ -120,8 +112,11 @@ class AppUpdater {
                     var downloaded = 0L
                     var read: Int
                     while (input.read(buf).also { read = it } != -1) {
-                        output.write(buf, 0, read)
                         downloaded += read
+                        if (downloaded > SafeHttpClient.MAX_APK_BYTES) {
+                            throw SecurityException("APK ფაილის ზომა აღემატება დასაშვებ ლიმიტს")
+                        }
+                        output.write(buf, 0, read)
                         if (total > 0) {
                             onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
                         }
@@ -130,12 +125,23 @@ class AppUpdater {
                 }
             }
         }
-        if (apkFile.length() < 100_000L) {
+        if (apkFile.length() < 100_000L || !hasValidZipHeader(apkFile)) {
             apkFile.delete()
-            throw IllegalStateException("ჩამოტვირთული APK ფაილი დაზიანებულია")
+            throw SecurityException("ჩამოტვირთული APK ფაილი დაზიანებულია ან არავალიდურია")
         }
         onProgress(1f)
         apkFile
+    }
+
+    private fun hasValidZipHeader(file: File): Boolean {
+        return runCatching {
+            file.inputStream().use { ins ->
+                val h = ByteArray(4)
+                val n = ins.read(h)
+                n == 4 && h[0] == 0x50.toByte() && h[1] == 0x4B.toByte() &&
+                    h[2] == 0x03.toByte() && h[3] == 0x04.toByte()
+            }
+        }.getOrDefault(false)
     }
 
     fun installApk(context: Context, apkFile: File): Boolean {

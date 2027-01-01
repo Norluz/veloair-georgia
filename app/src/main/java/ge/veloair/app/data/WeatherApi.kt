@@ -80,6 +80,7 @@ object WeatherApi {
         .build()
 
     suspend fun fetchWeather(lat: Double, lon: Double): WeatherSnapshot? = withContext(Dispatchers.IO) {
+        if (!SafeHttpClient.isValidGeoCoord(lat, lon)) return@withContext null
         val url = "https://api.open-meteo.com/v1/forecast" +
             "?latitude=$lat&longitude=$lon" +
             "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code" +
@@ -88,20 +89,13 @@ object WeatherApi {
             "&past_hours=6&forecast_days=5" +
             "&timezone=Asia%2FTbilisi"
 
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "ihaeri/1.8 (Android)")
-            .build()
-
         runCatching {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
-                val json = JSONObject(body)
-                val cur = json.optJSONObject("current") ?: return@use null
+            val body = SafeHttpClient.executeBoundedGet(url, "ihaeri/1.9 (Android)")
+            val json = JSONObject(body)
+            val cur = json.optJSONObject("current") ?: return@runCatching null
 
                 val temp = cur.optDouble("temperature_2m", Double.NaN)
-                if (temp.isNaN()) return@use null
+                if (!temp.isFinite()) return@runCatching null
                 val feels = cur.optDouble("apparent_temperature", temp)
                 val humidity = cur.optInt("relative_humidity_2m", 0)
                 val wind = cur.optDouble("wind_speed_10m", 0.0)
@@ -217,7 +211,6 @@ object WeatherApi {
                     hourlyNext12 = hourlyList,
                     dailyNext5 = dailyList
                 )
-            }
         }.getOrNull()
     }
 
