@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
@@ -129,6 +130,7 @@ fun MapScreen(
     onSelectStationForHome: (StationData) -> Unit,
     onOpenDetails: (StationData) -> Unit,
     onClearMapTarget: () -> Unit,
+    onRequestMyLocation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -224,7 +226,7 @@ fun MapScreen(
                     mapView.setTileSource(desiredSource)
                 }
 
-                val overlayKey = "${state.stations.size}|${state.mapFilterPollutant?.name}|$showClimbsOverlay|$showParksOverlay|${tappedPointEstimate?.lat}|${tappedPointEstimate?.lon}|${tappedPointEstimate?.labelKa}"
+                val overlayKey = "${state.stations.size}|${state.mapFilterPollutant?.name}|$showClimbsOverlay|$showParksOverlay|${tappedPointEstimate?.lat}|${tappedPointEstimate?.lon}|${tappedPointEstimate?.labelKa}|${state.userLatLon}"
                 if (overlayKey == lastOverlayKey) return@AndroidView
                 lastOverlayKey = overlayKey
 
@@ -358,6 +360,24 @@ fun MapScreen(
                         }
                     }
                     mapView.overlays.add(marker)
+                }
+
+                // User's live GPS blue dot marker
+                val gps = state.userLatLon
+                if (gps != null) {
+                    val gpsMarker = Marker(mapView).apply {
+                        position = GeoPoint(gps.first, gps.second)
+                        title = "ჩემი ლოკაცია"
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = createAqiMarkerDrawable(
+                            context = context,
+                            fillColor = android.graphics.Color.parseColor("#38BDF8"),
+                            textColor = android.graphics.Color.WHITE,
+                            label = "მე",
+                            isCustomPin = true
+                        )
+                    }
+                    mapView.overlays.add(gpsMarker)
                 }
 
                 // Selected custom point / searched building pin
@@ -616,13 +636,30 @@ fun MapScreen(
             }
         }
 
-        // Right-side Zoom Controls (+ / -)
+        // Right-side My Location + Zoom Controls (+ / -)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            Surface(
+                onClick = {
+                    onRequestMyLocation()
+                    state.userLatLon?.let { (lat, lon) ->
+                        mapViewRef?.controller?.animateTo(GeoPoint(lat, lon))
+                        mapViewRef?.controller?.setZoom(15.5)
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                color = VeloColors.Background.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.6f)),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.MyLocation, contentDescription = "ჩემი ლოკაცია", tint = VeloColors.AccentTeal)
+                }
+            }
             Surface(
                 onClick = { mapViewRef?.controller?.zoomIn() },
                 shape = RoundedCornerShape(12.dp),

@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ge.veloair.app.alerts.VeloNotificationHelper
+import ge.veloair.app.data.DeviceLocationHelper
 import ge.veloair.app.ui.AirViewModel
 import ge.veloair.app.ui.AppTab
 import ge.veloair.app.ui.components.ChangeAlertPopup
@@ -107,11 +108,31 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
+    val multiPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val locGranted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (locGranted) {
+            vm.refreshUserLocation(switchToMyLocation = true)
+        }
+    }
+
     LaunchedEffect(Unit) {
+        val toRequest = mutableListOf<String>()
+        if (!DeviceLocationHelper.hasLocationPermission(context)) {
+            toRequest.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            toRequest.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        } else {
+            vm.refreshUserLocation(switchToMyLocation = false)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !VeloNotificationHelper.hasNotificationPermission(context)
         ) {
-            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            toRequest.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (toRequest.isNotEmpty()) {
+            multiPermissionLauncher.launch(toRequest.toTypedArray())
         }
     }
 
@@ -416,6 +437,18 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     },
                                     onOpenDetails = vm::openStationDetails,
                                     onClearMapTarget = vm::clearMapFocusTarget,
+                                    onRequestMyLocation = {
+                                        if (DeviceLocationHelper.hasLocationPermission(context)) {
+                                            vm.refreshUserLocation(switchToMyLocation = true)
+                                        } else {
+                                            multiPermissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                                )
+                                            )
+                                        }
+                                    },
                                     modifier = contentModifier
                                 )
 

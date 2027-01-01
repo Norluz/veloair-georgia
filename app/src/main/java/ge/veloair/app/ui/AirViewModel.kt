@@ -13,9 +13,11 @@ import ge.veloair.app.data.AlertSeverity
 import ge.veloair.app.data.AppReleaseInfo
 import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.ChangeAlert
+import ge.veloair.app.data.DeviceLocationHelper
 import ge.veloair.app.data.GeorgianCities
 import ge.veloair.app.data.HourlyPoint
 import ge.veloair.app.data.PieSummary365
+import ge.veloair.app.data.PlaceGeocoder
 import ge.veloair.app.data.PointAirEstimate
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.PreferredActivity
@@ -84,7 +86,9 @@ data class AirUiState(
     val weather: WeatherSnapshot? = null,
     val activeAlertPopup: ChangeAlert? = null,
     val alertSettings: AlertSettings = AlertSettings(),
-    val userProfile: UserProfile = UserProfile()
+    val userProfile: UserProfile = UserProfile(),
+    val userLatLon: Pair<Double, Double>? = null,
+    val userLocationStation: StationData? = null
 ) {
     val cities: List<String>
         get() {
@@ -92,11 +96,13 @@ data class AirUiState(
                 compareBy<String> { if (it == "თბილისი") 0 else 1 }.thenBy { it }
             )
             val extras = GeorgianCities.all.map { it.nameKa }.filter { it !in official }
-            return official + extras + listOf("ყველა")
+            val gpsPrefix = if (userLocationStation != null) listOf("ჩემი ლოკაცია") else emptyList()
+            return gpsPrefix + official + extras + listOf("ყველა")
         }
 
     val filteredStations: List<StationData>
         get() {
+            if (selectedCity == "ჩემი ლოკაცია") return listOfNotNull(userLocationStation)
             if (selectedCity == "ყველა") return stations
             val official = stations.filter { it.cityKa == selectedCity }
             if (official.isNotEmpty()) return official
@@ -198,6 +204,9 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 _uiState.value.selectedStation?.let { fetchWeatherAndCheckAlerts(it) }
+                if (DeviceLocationHelper.hasLocationPermission(getApplication())) {
+                    refreshUserLocation(switchToMyLocation = _uiState.value.selectedCity == "ჩემი ლოკაცია" || _uiState.value.userLatLon == null)
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -330,9 +339,61 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavoriteStation(code: String) {
-        if (code == "EST") return
+        if (code == "EST" || code == "GPS") return
         val updated = profileStore.toggleFavoriteStation(code)
         _uiState.update { it.copy(userProfile = updated) }
+    }
+
+    fun refreshUserLocation(switchToMyLocation: Boolean = true) {
+        viewModelScope.launch {
+            val coords = DeviceLocationHelper.getCurrentLocation(getApplication()) ?: return@launch
+            val (lat, lon) = coords
+            val stations = _uiState.value.stations
+            val est = AirInterpolator.estimateForPoint(
+                lat = lat,
+                lon = lon,
+                labelKa = "ჩემი ლოკაცია",
+                stations = stations
+            )
+            val resolvedAddress = PlaceGeocoder.reverseGeocodeKa(lat, lon)
+            val gpsStation = if (est != null) {
+                val lastUpdated = est.estimatedPollutants.values.mapNotNull { it.latestTimestamp }.maxOrNull()
+                val addrLine = buildString {
+                    if (!resolvedAddress.isNullOrBlank()) append("$resolvedAddress • ")
+                    append("უახლოესი: ${est.nearestStationName} (${String.format("%.1f", est.nearestStationDistanceKm)} კმ)")
+                }
+                StationData(
+                    id = -9999,
+                    code = "GPS",
+                    municipalityId = 0,
+                    cityKa = "ჩემი ლოკაცია",
+                    addressKa = addrLine,
+                    lat = lat,
+                    lon = lon,
+                    elevationM = null,
+                    pollutants = est.estimatedPollutants,
+                    overallLevel = est.overallLevel,
+                    lastUpdated = lastUpdated,
+                    cycling = est.cycling,
+                    walking = est.walking
+                )
+            } else {
+                null
+            }
+
+            _uiState.update { current ->
+                current.copy(
+                    userLatLon = coords,
+                    userLocationStation = gpsStation ?: current.userLocationStation,
+                    selectedCity = if (switchToMyLocation && gpsStation != null) "ჩემი ლოკაცია" else current.selectedCity,
+                    selectedStationCode = if (switchToMyLocation && gpsStation != null) "GPS" else current.selectedStationCode
+                )
+            }
+
+            if (gpsStation != null && switchToMyLocation) {
+                fetchWeatherAndCheckAlerts(gpsStation)
+            }
+        }
     }
 
     fun logCurrentActivity(typeKa: String) {
@@ -370,8 +431,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             try {
-                // If synthetic city station ("EST"), resolve nearest official air.gov.ge station for 30d/365d charts
-                val queryCode = if (station.code == "EST") {
+                // If synthetic/GPS station, resolve nearest official air.gov.ge station for 30d/365d charts
+                val queryCode = if (station.code == "EST" || station.code == "GPS") {
                     _uiState.value.stations.minByOrNull { st ->
                         AirInterpolator.haversineKm(station.lat, station.lon, st.lat, st.lon)
                     }?.code ?: station.code
