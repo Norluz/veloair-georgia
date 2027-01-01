@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ge.veloair.app.alerts.VeloNotificationHelper
 import ge.veloair.app.data.AirGovApi
+import ge.veloair.app.data.AirInterpolator
 import ge.veloair.app.data.AlertPreferences
 import ge.veloair.app.data.AlertSettings
 import ge.veloair.app.data.AlertSeverity
@@ -25,6 +26,7 @@ import ge.veloair.app.data.UserProfileStore
 import ge.veloair.app.data.WeatherApi
 import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.data.nowGeorgia
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -147,6 +149,18 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         VeloNotificationHelper.schedulePeriodicChecks(application)
         loadStations(isManualRefresh = false)
         checkForAppUpdate(userInitiated = false)
+        startAutoRefreshLoop()
+    }
+
+    private fun startAutoRefreshLoop() {
+        viewModelScope.launch {
+            while (true) {
+                delay(3 * 60 * 1000L) // Auto-refresh every 3 minutes while app is open
+                if (!_uiState.value.isLoading && !_uiState.value.isRefreshing) {
+                    loadStations(isManualRefresh = true)
+                }
+            }
+        }
     }
 
     fun loadStations(isManualRefresh: Boolean = true) {
@@ -356,8 +370,16 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             try {
-                val pie = runCatching { api.fetchStation365Pie(station.code) }.getOrNull()
-                val chart30 = runCatching { api.fetchStation30DayChart(station.code) }.getOrDefault(emptyMap())
+                // If synthetic city station ("EST"), resolve nearest official air.gov.ge station for 30d/365d charts
+                val queryCode = if (station.code == "EST") {
+                    _uiState.value.stations.minByOrNull { st ->
+                        AirInterpolator.haversineKm(station.lat, station.lon, st.lat, st.lon)
+                    }?.code ?: station.code
+                } else {
+                    station.code
+                }
+                val pie = runCatching { api.fetchStation365Pie(queryCode) }.getOrNull()
+                val chart30 = runCatching { api.fetchStation30DayChart(queryCode) }.getOrDefault(emptyMap())
                 _uiState.update { current ->
                     val curDetails = current.stationDetails ?: return@update current
                     if (curDetails.station.code != station.code) return@update current

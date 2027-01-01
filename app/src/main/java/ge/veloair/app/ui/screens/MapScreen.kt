@@ -104,7 +104,7 @@ private fun createGoogleTileSource(layer: GoogleMapLayer): OnlineTileSourceBase 
         "Google_${layer.name}_KA",
         0,
         20,
-        256,
+        512,
         ".png",
         arrayOf(
             "https://mt0.google.com/vt/",
@@ -142,6 +142,7 @@ fun MapScreen(
     var focusedStation by remember { mutableStateOf<StationData?>(null) }
     var tappedPointEstimate by remember { mutableStateOf<PointAirEstimate?>(state.mapFocusTarget) }
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+    var lastOverlayKey by remember { mutableStateOf<String?>(null) }
 
     // Search state for buildings / streets / objects in Georgia
     var searchQuery by remember { mutableStateOf("") }
@@ -172,8 +173,16 @@ fun MapScreen(
     }
 
     DisposableEffect(Unit) {
-        Configuration.getInstance().userAgentValue = "Mozilla/5.0 (Linux; Android 14) VeloAirGeorgia/1.3"
+        Configuration.getInstance().userAgentValue = "Mozilla/5.0 (Linux; Android 14) VeloAirGeorgia/1.6"
         onDispose {}
+    }
+
+    DisposableEffect(mapViewRef) {
+        val mv = mapViewRef
+        mv?.onResume()
+        onDispose {
+            mv?.onPause()
+        }
     }
 
     val initialCenter = remember(state.mapFocusTarget, state.selectedStation?.code) {
@@ -214,6 +223,10 @@ fun MapScreen(
                 if (desiredSource != null && mapView.tileProvider.tileSource.name() != desiredSource.name()) {
                     mapView.setTileSource(desiredSource)
                 }
+
+                val overlayKey = "${state.stations.size}|${state.mapFilterPollutant?.name}|$showClimbsOverlay|$showParksOverlay|${tappedPointEstimate?.lat}|${tappedPointEstimate?.lon}|${tappedPointEstimate?.labelKa}"
+                if (overlayKey == lastOverlayKey) return@AndroidView
+                lastOverlayKey = overlayKey
 
                 mapView.overlays.clear()
 

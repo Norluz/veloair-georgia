@@ -63,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -179,7 +180,10 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     Text(
                                         text = state.selectedCity,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = VeloColors.TextPrimary
+                                        color = VeloColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 92.dp)
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowDown,
