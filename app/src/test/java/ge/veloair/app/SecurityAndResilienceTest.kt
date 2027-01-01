@@ -1,5 +1,6 @@
 package ge.veloair.app
 
+import ge.veloair.app.alerts.AlertSoundPreset
 import ge.veloair.app.data.AirInterpolator
 import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.AqiLevel
@@ -243,5 +244,16 @@ class SecurityAndResilienceTest {
             assertTrue(a1.tiles.all { it.title.isNotBlank() && it.value.isNotBlank() })
             assertTrue(a2.tiles.all { it.title.isNotBlank() && it.value.isNotBlank() })
         }
+    }
+
+    @Test
+    fun alertSoundPresetsAreRichUniqueAndBackwardsCompatible() {
+        assertTrue(AlertSoundPreset.entries.size >= 14)
+        val ids = AlertSoundPreset.entries.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        assertTrue(AlertSoundPreset.entries.all { it.labelKa.isNotBlank() && it.descKa.isNotBlank() && it.emoji.isNotBlank() })
+        assertEquals(AlertSoundPreset.MOUNTAIN_WIND, AlertSoundPreset.fromId("breeze"))
+        assertEquals(AlertSoundPreset.URGENT_ALERT, AlertSoundPreset.fromId("urgent"))
+        assertEquals(AlertSoundPreset.CRYSTAL_DROP, AlertSoundPreset.fromId("unknown_id"))
     }
 }

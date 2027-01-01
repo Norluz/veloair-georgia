@@ -7,7 +7,7 @@ data class AlertSettings(
     val popupsEnabled: Boolean = true,
     val tempAlertsEnabled: Boolean = true,
     val airAlertsEnabled: Boolean = true,
-    val soundPreset: AlertSoundPreset = AlertSoundPreset.BIKE_BELL
+    val soundPreset: AlertSoundPreset = AlertSoundPreset.CRYSTAL_DROP
 )
 
 class AlertPreferences(context: Context) {
@@ -18,7 +18,7 @@ class AlertPreferences(context: Context) {
         popupsEnabled = prefs.getBoolean(KEY_POPUPS, true),
         tempAlertsEnabled = prefs.getBoolean(KEY_TEMP, true),
         airAlertsEnabled = prefs.getBoolean(KEY_AIR, true),
-        soundPreset = AlertSoundPreset.fromId(prefs.getString(KEY_SOUND, AlertSoundPreset.BIKE_BELL.id))
+        soundPreset = AlertSoundPreset.fromId(prefs.getString(KEY_SOUND, AlertSoundPreset.CRYSTAL_DROP.id))
     )
 
     fun saveSettings(settings: AlertSettings) {

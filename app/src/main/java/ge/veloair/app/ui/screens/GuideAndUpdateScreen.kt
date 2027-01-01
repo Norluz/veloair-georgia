@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ge.veloair.app.BuildConfig
 import ge.veloair.app.alerts.AlertSoundPreset
@@ -302,38 +303,56 @@ fun GuideAndUpdateScreen(
                     HorizontalDivider(color = VeloColors.Border)
 
                     Text(
-                        text = "🔊 შეტყობინების ხმის არჩევა (დააჭირე მოსასმენად):",
+                        text = "🔊 შეტყობინების ხმა (${AlertSoundPreset.entries.size} ვარიანტი — დააჭირე მოსასმენად):",
                         style = MaterialTheme.typography.labelLarge,
                         color = VeloColors.TextPrimary
                     )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AlertSoundPreset.entries.forEach { preset ->
-                            val sel = alertSettings.soundPreset == preset
-                            FilterChip(
-                                selected = sel,
-                                onClick = {
-                                    onUpdateAlertSettings(alertSettings.copy(soundPreset = preset))
-                                    onPreviewSound(preset)
-                                },
-                                label = {
-                                    Text(
-                                        text = "${preset.emoji} ${preset.labelKa}",
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = VeloColors.AccentTeal.copy(alpha = 0.22f),
-                                    selectedLabelColor = VeloColors.AccentTeal,
-                                    containerColor = VeloColors.SurfaceElevated,
-                                    labelColor = VeloColors.TextSecondary
-                                )
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AlertSoundPreset.entries.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { preset ->
+                                    val sel = alertSettings.soundPreset == preset
+                                    Surface(
+                                        onClick = {
+                                            onUpdateAlertSettings(alertSettings.copy(soundPreset = preset))
+                                            onPreviewSound(preset)
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (sel) VeloColors.AccentTeal.copy(alpha = 0.14f) else VeloColors.SurfaceElevated,
+                                        border = BorderStroke(
+                                            width = if (sel) 1.5.dp else 1.dp,
+                                            color = if (sel) VeloColors.AccentTeal else VeloColors.Border
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(text = preset.emoji, style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                text = preset.labelKa,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (sel) VeloColors.AccentTeal else VeloColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = if (sel) "✓" else "▶",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (sel) VeloColors.AccentTeal else VeloColors.TextMuted
+                                            )
+                                        }
+                                    }
+                                }
+                                repeat(2 - pair.size) { Spacer(modifier = Modifier.weight(1f)) }
+                            }
                         }
                     }
 
