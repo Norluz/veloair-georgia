@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,7 +28,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -62,7 +62,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -158,25 +161,20 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                         ),
                         title = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DirectionsBike,
-                                    contentDescription = null,
-                                    tint = VeloColors.AccentTeal,
-                                    modifier = Modifier.size(24.dp)
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_launcher_veloair),
+                                    contentDescription = "ihaeri",
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(9.dp))
                                 )
-                                Spacer(modifier = Modifier.width(7.dp))
-                                Column {
-                                    Text(
-                                        text = "ihaeri",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = VeloColors.TextPrimary
-                                    )
-                                    Text(
-                                        text = "air.gov.ge",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = VeloColors.TextMuted
-                                    )
-                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "ihaeri",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VeloColors.TextPrimary
+                                )
                             }
                         },
                         actions = {
@@ -370,7 +368,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                 CircularProgressIndicator(color = VeloColors.AccentTeal)
                                 Spacer(modifier = Modifier.height(14.dp))
                                 Text(
-                                    text = "იტვირთება air.gov.ge-ს მონაცემები...",
+                                    text = "იტვირთება ჰაერის მონაცემები...",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = VeloColors.TextSecondary
                                 )

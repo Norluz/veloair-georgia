@@ -101,5 +101,5 @@ jobs:
           else
             gh release create "$TAG" "$APK" \
               --title "ihaeri $TAG" \
-              --notes "ihaeri $TAG: FiraGO Regular ფონტი მთელ აპლიკაციაში + ცოცხალი წამობრივი LIVE ინდიკატორი (თბილისის დრო HH:mm:ss) და 30-წამიანი ავტო-სინქრონიზაცია!"
+              --notes "ihaeri $TAG: ორიგინალური ihaeri ლოგო (ქარის ნაკადისა და ფოთლის სიმბოლო), გასუფთავებული სათაური (air.gov.ge წაშლილია ინტერფეისიდან), FiraGO Regular ფონტი და ცოცხალი წამობრივი განახლება!"
           fi

@@ -120,7 +120,7 @@ class IhaeriWidgetProvider : AppWidgetProvider() {
             val verdict = prefs.getString("verdict", "გახსენით ihaeri განახლებისთვის") ?: ""
             val aqiLabel = prefs.getString("aqi_label", "ihaeri") ?: "ihaeri"
             val aqiColor = prefs.getInt("aqi_color", 0xFF35EEE6.toInt())
-            val meta = prefs.getString("meta", "air.gov.ge • თბილისის დრო") ?: ""
+            val meta = prefs.getString("meta", "ihaeri • თბილისის დრო") ?: ""
             val emoji = prefs.getString("emoji", "🚲") ?: "🚲"
 
             val views = RemoteViews(context.packageName, R.layout.widget_ihaeri)

@@ -389,7 +389,7 @@ fun GuideAndUpdateScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "წყაროები: air.gov.ge, Open-Meteo, Google Maps / OpenStreetMap • თბილისის დრო (UTC+4).",
+                        text = "წყაროები: ჰაერის მონიტორინგის სადგურები, Open-Meteo, Google Maps / OpenStreetMap • თბილისის დრო (UTC+4).",
                         style = MaterialTheme.typography.labelSmall,
                         color = VeloColors.TextMuted
                     )
@@ -400,7 +400,7 @@ fun GuideAndUpdateScreen(
         // Official AQI Levels Section
         item {
             Text(
-                text = "ჰაერის ხარისხის ინდექსი და რეკომენდაციები (air.gov.ge / NCDC)",
+                text = "ჰაერის ხარისხის ინდექსი და რეკომენდაციები",
                 style = MaterialTheme.typography.titleMedium,
                 color = VeloColors.TextPrimary
             )

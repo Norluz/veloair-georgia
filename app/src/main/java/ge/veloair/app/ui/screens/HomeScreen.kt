@@ -245,7 +245,7 @@ private fun AirVisualHeroCard(
     } else {
         val dom = station.cycling.dominantPollutant
         val v = dom?.let { station.pollutants[it]?.latestValue }
-        if (dom != null && v != null) "${dom.symbol} • ${String.format("%.1f", v)} ${dom.unitKa}" else "air.gov.ge"
+        if (dom != null && v != null) "${dom.symbol} • ${String.format("%.1f", v)} ${dom.unitKa}" else "ცოცხალი მონაცემები"
     }
 
     var emojiPop by remember { mutableStateOf(false) }
