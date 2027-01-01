@@ -1,6 +1,9 @@
 package ge.veloair.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,7 +74,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ge.veloair.app.data.AirInterpolator
+import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.GeorgianCyclingClimbs
+import ge.veloair.app.data.LiveCrowdSummary
+import ge.veloair.app.data.LiveUserActivity
 import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.SensitivityProfile
@@ -90,6 +97,7 @@ fun HomeScreen(
     onSelectStation: (StationData) -> Unit,
     onSelectMode: (ActivityMode) -> Unit,
     onToggleFavorite: (String) -> Unit,
+    onSetLiveActivity: (LiveUserActivity) -> Unit,
     onOpenDetails: (StationData) -> Unit,
     onOpenClimbs: () -> Unit,
     modifier: Modifier = Modifier
@@ -216,7 +224,7 @@ fun HomeScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = mode.labelKa,
+                                    text = if (mode == ActivityMode.CYCLING) "🚲 ${mode.labelKa}" else "🚶 ${mode.labelKa}",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (selected) VeloColors.AccentTeal else VeloColors.TextSecondary
                                 )
@@ -236,6 +244,17 @@ fun HomeScreen(
                     onToggleFavorite = { onToggleFavorite(station.code) },
                     onOpenDetails = { onOpenDetails(station) }
                 )
+            }
+
+            // Live Crowd Radar & Activity Check-In Card (v2.0)
+            state.crowdSummary?.let { crowd ->
+                item {
+                    LiveCrowdRadarCard(
+                        crowd = crowd,
+                        userActivity = state.liveUserActivity,
+                        onSelectActivity = onSetLiveActivity
+                    )
+                }
             }
 
             // Live Weather & Synchronized 12h / 5-Day Forecast Card
@@ -520,6 +539,18 @@ private fun CyclingHeroCard(
     val scoreLabel = if (isWalking) "სეირნობა" else "ველო-ქულა"
     val modeTitle = if (isWalking) "სეირნობის შეფასება" else "ველო-შეფასება"
     val modeIcon = if (isWalking) Icons.Rounded.DirectionsWalk else Icons.Rounded.DirectionsBike
+    val moodEmoji = EmojiHelper.aqiMoodEmoji(station.overallLevel, isWalking)
+    var emojiPopped by remember { mutableStateOf(false) }
+    var showEmojiReaction by remember(station.code) { mutableStateOf(false) }
+    val emojiScale by animateFloatAsState(
+        targetValue = if (emojiPopped) 1.28f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        finishedListener = { emojiPopped = false },
+        label = "emoji_bounce"
+    )
     Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
@@ -617,18 +648,47 @@ private fun CyclingHeroCard(
                     )
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = modeIcon,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = modeIcon,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = modeTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = VeloColors.TextSecondary
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    emojiPopped = true
+                                    showEmojiReaction = !showEmojiReaction
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = accent.copy(alpha = 0.16f),
+                                modifier = Modifier.scale(emojiScale)
+                            ) {
+                                Text(
+                                    text = moodEmoji,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        AnimatedVisibility(visible = showEmojiReaction) {
                             Text(
-                                text = modeTitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = VeloColors.TextSecondary
+                                text = EmojiHelper.aqiTapReactionKa(station.overallLevel),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent,
+                                modifier = Modifier.padding(top = 4.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
@@ -712,6 +772,101 @@ private fun CyclingHeroCard(
 }
 
 @Composable
+private fun LiveCrowdRadarCard(
+    crowd: LiveCrowdSummary,
+    userActivity: LiveUserActivity,
+    onSelectActivity: (LiveUserActivity) -> Unit
+) {
+    val badgeColor = Color(crowd.level.colorHex)
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${crowd.level.emoji} ლაივ ხალხმრავლობა და დატვირთვა",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = VeloColors.TextPrimary
+                )
+                if (crowd.isFirebaseLive) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = VeloColors.AccentTeal.copy(alpha = 0.2f)
+                    ) {
+                        Text(
+                            text = "⚡ LIVE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VeloColors.AccentTeal,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = crowd.descriptionKa,
+                style = MaterialTheme.typography.bodySmall,
+                color = VeloColors.TextSecondary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val options = listOf(
+                    LiveUserActivity.CYCLING,
+                    LiveUserActivity.WALKING,
+                    LiveUserActivity.NONE
+                )
+                options.forEach { act ->
+                    val selected = userActivity == act
+                    val scale by animateFloatAsState(
+                        targetValue = if (selected) 1.03f else 1f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                        label = "act_btn_scale"
+                    )
+                    Surface(
+                        onClick = { onSelectActivity(act) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) VeloColors.AccentTeal.copy(alpha = 0.22f) else VeloColors.SurfaceElevated,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) VeloColors.AccentTeal else VeloColors.Border
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .scale(scale)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (act == LiveUserActivity.NONE) "⏸️ გაჩერება" else "${act.emoji} ${act.labelKa.removeSuffix(" ახლა")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) VeloColors.AccentTeal else VeloColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun WeatherStripCard(
     weather: WeatherSnapshot,
     aqiLevel: ge.veloair.app.data.AqiLevel
@@ -742,11 +897,9 @@ private fun WeatherStripCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Thermostat,
-                        contentDescription = null,
-                        tint = VeloColors.AccentTeal,
-                        modifier = Modifier.size(26.dp)
+                    Text(
+                        text = EmojiHelper.weatherEmoji(weather.weatherCode),
+                        style = MaterialTheme.typography.headlineMedium
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
@@ -845,6 +998,10 @@ private fun WeatherStripCard(
                                     color = if (h.hourLabel == "ახლა") VeloColors.AccentTeal else VeloColors.TextMuted
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = EmojiHelper.weatherEmoji(h.weatherCode),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
                                 Text(
                                     text = "${String.format("%.0f", h.tempC)}°",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),

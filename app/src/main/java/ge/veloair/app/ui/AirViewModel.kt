@@ -16,6 +16,9 @@ import ge.veloair.app.data.ChangeAlert
 import ge.veloair.app.data.DeviceLocationHelper
 import ge.veloair.app.data.GeorgianCities
 import ge.veloair.app.data.HourlyPoint
+import ge.veloair.app.data.LiveCrowdRadar
+import ge.veloair.app.data.LiveCrowdSummary
+import ge.veloair.app.data.LiveUserActivity
 import ge.veloair.app.data.PieSummary365
 import ge.veloair.app.data.PlaceGeocoder
 import ge.veloair.app.data.PointAirEstimate
@@ -88,7 +91,10 @@ data class AirUiState(
     val alertSettings: AlertSettings = AlertSettings(),
     val userProfile: UserProfile = UserProfile(),
     val userLatLon: Pair<Double, Double>? = null,
-    val userLocationStation: StationData? = null
+    val userLocationStation: StationData? = null,
+    val liveUserActivity: LiveUserActivity = LiveUserActivity.NONE,
+    val crowdSummary: LiveCrowdSummary? = null,
+    val firebaseDbUrl: String = ""
 ) {
     val cities: List<String>
         get() {
@@ -145,7 +151,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         AirUiState(
             selectedCity = alertPrefs.getSelectedCity(),
             alertSettings = alertPrefs.loadSettings(),
-            userProfile = profileStore.load()
+            userProfile = profileStore.load(),
+            firebaseDbUrl = LiveCrowdRadar.getFirebaseDbUrl(application)
         )
     )
     val uiState: StateFlow<AirUiState> = _uiState.asStateFlow()
@@ -285,13 +292,55 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 stationCode = station.code
             )
 
+            val crowd = LiveCrowdRadar.fetchLiveCountsForCity(
+                context = getApplication(),
+                cityKa = _uiState.value.selectedCity,
+                station = station,
+                weather = weather,
+                localActivity = _uiState.value.liveUserActivity
+            )
+
             _uiState.update { current ->
                 current.copy(
                     weather = weather ?: current.weather,
+                    crowdSummary = crowd,
                     activeAlertPopup = freshAlert ?: current.activeAlertPopup
                 )
             }
         }
+    }
+
+    fun setLiveUserActivity(activity: LiveUserActivity) {
+        _uiState.update { it.copy(liveUserActivity = activity) }
+        viewModelScope.launch {
+            val st = _uiState.value.selectedStation
+            val lat = _uiState.value.userLatLon?.first ?: st?.lat ?: 41.7151
+            val lon = _uiState.value.userLatLon?.second ?: st?.lon ?: 44.7871
+            LiveCrowdRadar.publishPresence(
+                context = getApplication(),
+                activity = activity,
+                cityKa = _uiState.value.selectedCity,
+                lat = lat,
+                lon = lon
+            )
+            val crowd = LiveCrowdRadar.fetchLiveCountsForCity(
+                context = getApplication(),
+                cityKa = _uiState.value.selectedCity,
+                station = st,
+                weather = _uiState.value.weather,
+                localActivity = activity
+            )
+            _uiState.update { it.copy(crowdSummary = crowd) }
+        }
+    }
+
+    fun saveFirebaseDbUrl(url: String): Boolean {
+        val ok = LiveCrowdRadar.saveFirebaseDbUrl(getApplication(), url)
+        if (ok) {
+            _uiState.update { it.copy(firebaseDbUrl = LiveCrowdRadar.getFirebaseDbUrl(getApplication())) }
+            _uiState.value.selectedStation?.let { fetchWeatherAndCheckAlerts(it) }
+        }
+        return ok
     }
 
     fun dismissAlertPopup() {

@@ -76,6 +76,8 @@ fun GuideAndUpdateScreen(
     updateState: UpdateUiState,
     alertSettings: AlertSettings,
     selectedCity: String,
+    firebaseDbUrl: String,
+    onSaveFirebaseUrl: (String) -> Boolean,
     onUpdateAlertSettings: (AlertSettings) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onTestAlertPopup: () -> Unit,
@@ -264,6 +266,14 @@ fun GuideAndUpdateScreen(
             }
         }
 
+        // Firebase Live Crowd Radar Connection Card
+        item {
+            FirebaseLiveConfigCard(
+                currentUrl = firebaseDbUrl,
+                onSaveUrl = onSaveFirebaseUrl
+            )
+        }
+
         // Bug / Issue Report Card for Antigravity
         item {
             AntigravityBugReportCard(selectedCity = selectedCity)
@@ -414,6 +424,73 @@ fun GuideAndUpdateScreen(
                         color = VeloColors.TextMuted
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FirebaseLiveConfigCard(
+    currentUrl: String,
+    onSaveUrl: (String) -> Boolean
+) {
+    var urlInput by remember(currentUrl) { mutableStateOf(currentUrl) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        border = BorderStroke(1.dp, if (currentUrl.isNotBlank()) VeloColors.AccentTeal else VeloColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "🔥 Firebase ლაივ ხალხმრავლობის სერვერი",
+                style = MaterialTheme.typography.titleMedium,
+                color = VeloColors.TextPrimary
+            )
+            Text(
+                text = if (currentUrl.isNotBlank()) {
+                    "✅ დაკავშირებულია! მომხმარებლების ლაივ აქტივობა სინქრონიზებულია."
+                } else {
+                    "ჩასვით თქვენი Firebase Realtime Database-ის HTTPS ბმული (მაგ: https://ihaeri-default-rtdb.europe-west1.firebasedatabase.app) რეალური ლაივ მომხმარებლების რადარის ჩასართავად."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (currentUrl.isNotBlank()) VeloColors.AccentTeal else VeloColors.TextSecondary
+            )
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it; feedback = null },
+                label = { Text("Firebase Realtime DB URL") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = VeloColors.AccentTeal,
+                    unfocusedBorderColor = VeloColors.Border,
+                    focusedTextColor = VeloColors.TextPrimary,
+                    unfocusedTextColor = VeloColors.TextPrimary
+                )
+            )
+            if (feedback != null) {
+                Text(text = feedback!!, style = MaterialTheme.typography.labelSmall, color = VeloColors.AccentTeal)
+            }
+            Button(
+                onClick = {
+                    val ok = onSaveUrl(urlInput)
+                    feedback = if (ok) "შენახულია! ⚡" else "მიუთითეთ ვალიდური https://...firebasedatabase.app ბმული"
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VeloColors.AccentTeal,
+                    contentColor = VeloColors.Background
+                )
+            ) {
+                Text("შენახვა და დაკავშირება", style = MaterialTheme.typography.labelLarge)
             }
         }
     }

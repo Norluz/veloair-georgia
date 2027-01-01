@@ -1,9 +1,11 @@
 package ge.veloair.app.ui.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
@@ -74,12 +77,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import ge.veloair.app.data.AirInterpolator
 import ge.veloair.app.data.AqiLevel
+import ge.veloair.app.data.ComputedRoute
 import ge.veloair.app.data.GeoPlaceResult
 import ge.veloair.app.data.GeorgianCyclingClimbs
 import ge.veloair.app.data.GeorgianWalkingSpots
+import ge.veloair.app.data.NavTravelMode
 import ge.veloair.app.data.PlaceGeocoder
 import ge.veloair.app.data.PointAirEstimate
 import ge.veloair.app.data.PollutantType
+import ge.veloair.app.data.RouteNavigator
 import ge.veloair.app.data.StationData
 import ge.veloair.app.data.formatGeorgiaTime
 import ge.veloair.app.ui.AirUiState
@@ -93,6 +99,7 @@ import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
 
 private enum class GoogleMapLayer(val labelKa: String, val lyrs: String) {
     ROADMAP("Google რუკა", "m"),
@@ -145,6 +152,46 @@ fun MapScreen(
     var tappedPointEstimate by remember { mutableStateOf<PointAirEstimate?>(state.mapFocusTarget) }
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
     var lastOverlayKey by remember { mutableStateOf<String?>(null) }
+
+    // Point-to-point route navigation state
+    var navMode by remember { mutableStateOf(NavTravelMode.BIKE) }
+    var activeRoute by remember { mutableStateOf<ComputedRoute?>(null) }
+    var isRouting by remember { mutableStateOf(false) }
+
+    fun buildRouteTo(destLat: Double, destLon: Double, destName: String, mode: NavTravelMode = navMode) {
+        val startLat = state.userLatLon?.first ?: state.selectedStation?.lat ?: 41.7151
+        val startLon = state.userLatLon?.second ?: state.selectedStation?.lon ?: 44.7871
+        scope.launch {
+            isRouting = true
+            val route = RouteNavigator.computeRoute(
+                fromLat = startLat,
+                fromLon = startLon,
+                toLat = destLat,
+                toLon = destLon,
+                destinationNameKa = destName,
+                mode = mode,
+                stations = state.stations
+            )
+            activeRoute = route
+            isRouting = false
+            if (route != null) {
+                val mid = route.points[route.points.size / 2]
+                mapViewRef?.controller?.animateTo(GeoPoint(mid.first, mid.second))
+                mapViewRef?.controller?.setZoom(13.5)
+            }
+        }
+    }
+
+    fun launchTurnByTurn(lat: Double, lon: Double, mode: NavTravelMode) {
+        val uri = Uri.parse("google.navigation:q=$lat,$lon&mode=${mode.googleMode}")
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage("com.google.android.apps.maps")
+        }
+        runCatching { context.startActivity(intent) }.onFailure {
+            val webUri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$lat,$lon&travelmode=${if (mode == NavTravelMode.BIKE) "bicycling" else "walking"}")
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
+        }
+    }
 
     // Search state for buildings / streets / objects in Georgia
     var searchQuery by remember { mutableStateOf("") }
@@ -226,11 +273,24 @@ fun MapScreen(
                     mapView.setTileSource(desiredSource)
                 }
 
-                val overlayKey = "${state.stations.size}|${state.mapFilterPollutant?.name}|$showClimbsOverlay|$showParksOverlay|${tappedPointEstimate?.lat}|${tappedPointEstimate?.lon}|${tappedPointEstimate?.labelKa}|${state.userLatLon}"
+                val overlayKey = "${state.stations.size}|${state.mapFilterPollutant?.name}|$showClimbsOverlay|$showParksOverlay|${tappedPointEstimate?.lat}|${tappedPointEstimate?.lon}|${tappedPointEstimate?.labelKa}|${state.userLatLon}|${activeRoute?.toLat}|${activeRoute?.toLon}|${activeRoute?.mode?.name}"
                 if (overlayKey == lastOverlayKey) return@AndroidView
                 lastOverlayKey = overlayKey
 
                 mapView.overlays.clear()
+
+                // Draw active point-to-point route polyline on Google Maps
+                val route = activeRoute
+                if (route != null && route.points.size >= 2) {
+                    val polyline = Polyline(mapView).apply {
+                        setPoints(route.points.map { GeoPoint(it.first, it.second) })
+                        outlinePaint.color = android.graphics.Color.parseColor("#35EEE6")
+                        outlinePaint.strokeWidth = 11f
+                        outlinePaint.strokeCap = Paint.Cap.ROUND
+                        outlinePaint.strokeJoin = Paint.Join.ROUND
+                    }
+                    mapView.overlays.add(polyline)
+                }
 
                 // Tap ANY building, street, or point on Google Maps
                 val tapOverlay = MapEventsOverlay(object : MapEventsReceiver {
@@ -694,8 +754,75 @@ fun MapScreen(
         ) {
             val st = focusedStation
             val pt = tappedPointEstimate
+            val route = activeRoute
 
-            if (pt != null) {
+            if (route != null) {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = VeloColors.Surface.copy(alpha = 0.97f)),
+                    border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.75f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "🧭 მარშრუტი: ${route.destinationNameKa}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = VeloColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${route.mode.emoji} ${String.format("%.1f", route.distanceKm)} კმ • ~${route.durationMin} წთ" +
+                                        (route.avgAirScore?.let { " • ჰაერი: ~$it/100" } ?: ""),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = VeloColors.AccentTeal
+                                )
+                            }
+                            IconButton(onClick = { activeRoute = null }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "გასუფთავება", tint = VeloColors.TextSecondary)
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NavTravelMode.entries.forEach { m ->
+                                val sel = route.mode == m
+                                FilterChip(
+                                    selected = sel,
+                                    onClick = {
+                                        navMode = m
+                                        buildRouteTo(route.toLat, route.toLon, route.destinationNameKa, m)
+                                    },
+                                    label = { Text("${m.emoji} ${m.labelKa}", style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = VeloColors.AccentTeal.copy(alpha = 0.2f),
+                                        selectedLabelColor = VeloColors.AccentTeal,
+                                        containerColor = VeloColors.SurfaceElevated,
+                                        labelColor = VeloColors.TextSecondary
+                                    )
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            Button(
+                                onClick = { launchTurnByTurn(route.toLat, route.toLon, route.mode) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VeloColors.AccentTeal,
+                                    contentColor = VeloColors.Background
+                                )
+                            ) {
+                                Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("ნავიგაცია", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            } else if (pt != null) {
                 val accent = pt.overallLevel.color
                 Card(
                     shape = RoundedCornerShape(20.dp),
@@ -825,6 +952,31 @@ fun MapScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = VeloColors.TextMuted
                         )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { buildRouteTo(pt.lat, pt.lon, pt.labelKa, NavTravelMode.BIKE) },
+                                enabled = !isRouting,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 7.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VeloColors.AccentTeal,
+                                    contentColor = VeloColors.Background
+                                )
+                            ) {
+                                Text(if (isRouting) "ითვლება..." else "🚲 ველო-გზა", style = MaterialTheme.typography.labelMedium)
+                            }
+                            OutlinedButton(
+                                onClick = { buildRouteTo(pt.lat, pt.lon, pt.labelKa, NavTravelMode.WALK) },
+                                enabled = !isRouting,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 7.dp),
+                                border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.5f))
+                            ) {
+                                Text("🚶 ფეხით გზა", style = MaterialTheme.typography.labelMedium, color = VeloColors.AccentTeal)
+                            }
+                        }
                     }
                 }
             } else if (st != null) {
@@ -905,7 +1057,7 @@ fun MapScreen(
                                 Text("მთავარზე არჩევა", style = MaterialTheme.typography.labelMedium)
                             }
                             Button(
-                                onClick = { onOpenDetails(st) },
+                                onClick = { buildRouteTo(st.lat, st.lon, st.displayName(), navMode) },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
@@ -913,7 +1065,7 @@ fun MapScreen(
                                     contentColor = VeloColors.Background
                                 )
                             ) {
-                                Text("დეტალურად", style = MaterialTheme.typography.labelMedium)
+                                Text("🧭 გზა აქამდე", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }

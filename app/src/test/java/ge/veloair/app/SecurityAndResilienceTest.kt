@@ -4,6 +4,8 @@ import ge.veloair.app.data.AirInterpolator
 import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.AqiLevel
 import ge.veloair.app.data.CyclingAdvisor
+import ge.veloair.app.data.EmojiHelper
+import ge.veloair.app.data.LiveCrowdRadar
 import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.SafeHttpClient
@@ -89,5 +91,14 @@ class SecurityAndResilienceTest {
     fun interpolatorHandlesEmptyStationsSafely() {
         val result = AirInterpolator.estimateForPoint(41.7151, 44.7871, "Test", emptyList())
         assertEquals(null, result)
+    }
+
+    @Test
+    fun firebaseRtdbUrlValidationBlocksUntrustedHosts() {
+        assertTrue(LiveCrowdRadar.isValidFirebaseRtdbUrl("https://ihaeri-default-rtdb.europe-west1.firebasedatabase.app"))
+        assertTrue(LiveCrowdRadar.isValidFirebaseRtdbUrl("https://ihaeri.firebaseio.com"))
+        assertFalse(LiveCrowdRadar.isValidFirebaseRtdbUrl("http://ihaeri.firebaseio.com"))
+        assertFalse(LiveCrowdRadar.isValidFirebaseRtdbUrl("https://evil.example.com/firebaseio.com"))
+        assertTrue(EmojiHelper.weatherEmoji(0).isNotBlank())
     }
 }
