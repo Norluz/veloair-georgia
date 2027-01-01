@@ -98,48 +98,50 @@ data class AirUiState(
     val crowdSummary: LiveCrowdSummary? = null,
     val firebaseDbUrl: String = ""
 ) {
-    val cities: List<String>
-        get() {
-            val official = stations.map { it.cityKa }.distinct().sortedWith(
-                compareBy<String> { if (it == "თბილისი") 0 else 1 }.thenBy { it }
-            )
-            val extras = GeorgianCities.all.map { it.nameKa }.filter { it !in official }
-            val gpsPrefix = if (userLocationStation != null) listOf("ჩემი ლოკაცია") else emptyList()
-            return gpsPrefix + official + extras + listOf("ყველა")
-        }
+    val cities: List<String> by lazy {
+        val official = stations.map { it.cityKa }.distinct().sortedWith(
+            compareBy<String> { if (it == "თბილისი") 0 else 1 }.thenBy { it }
+        )
+        val extras = GeorgianCities.all.map { it.nameKa }.filter { it !in official }
+        val gpsPrefix = if (userLocationStation != null) listOf("ჩემი ლოკაცია") else emptyList()
+        gpsPrefix + official + extras + listOf("ყველა")
+    }
 
-    val filteredStations: List<StationData>
-        get() {
-            if (selectedCity == "ჩემი ლოკაცია") return listOfNotNull(userLocationStation)
-            if (selectedCity == "ყველა") return stations
+    val filteredStations: List<StationData> by lazy {
+        if (selectedCity == "ჩემი ლოკაცია") listOfNotNull(userLocationStation)
+        else if (selectedCity == "ყველა") stations
+        else {
             val official = stations.filter { it.cityKa == selectedCity }
-            if (official.isNotEmpty()) return official
-            val gCity = GeorgianCities.findByName(selectedCity) ?: return emptyList()
-            val synthetic = GeorgianCities.buildSyntheticStationForCity(gCity, stations)
-            return listOfNotNull(synthetic)
-        }
-
-    val selectedStation: StationData?
-        get() {
-            val pool = filteredStations.ifEmpty { stations }
-            return pool.firstOrNull { it.code == selectedStationCode }
-                ?: pool.maxByOrNull { it.cycling.score }
-                ?: stations.firstOrNull()
-        }
-
-    val cleanestInCity: StationData?
-        get() = filteredStations.filter { it.cycling.score > 0 }.maxByOrNull { it.cycling.score }
-
-    val cleanestNationwide: StationData?
-        get() = stations.filter { it.cycling.score > 0 }.maxByOrNull { it.cycling.score }
-
-    val mostPollutedNow: List<StationData>
-        get() {
-            val pool = filteredStations.filter { it.cycling.score > 0 }.ifEmpty {
-                stations.filter { it.cycling.score > 0 }
+            if (official.isNotEmpty()) official
+            else {
+                val gCity = GeorgianCities.findByName(selectedCity)
+                val synthetic = gCity?.let { GeorgianCities.buildSyntheticStationForCity(it, stations) }
+                listOfNotNull(synthetic)
             }
-            return pool.sortedBy { it.cycling.score }.take(3)
         }
+    }
+
+    val selectedStation: StationData? by lazy {
+        val pool = filteredStations.ifEmpty { stations }
+        pool.firstOrNull { it.code == selectedStationCode }
+            ?: pool.maxByOrNull { it.cycling.score }
+            ?: stations.firstOrNull()
+    }
+
+    val cleanestInCity: StationData? by lazy {
+        filteredStations.filter { it.cycling.score > 0 }.maxByOrNull { it.cycling.score }
+    }
+
+    val cleanestNationwide: StationData? by lazy {
+        stations.filter { it.cycling.score > 0 }.maxByOrNull { it.cycling.score }
+    }
+
+    val mostPollutedNow: List<StationData> by lazy {
+        val pool = filteredStations.filter { it.cycling.score > 0 }.ifEmpty {
+            stations.filter { it.cycling.score > 0 }
+        }
+        pool.sortedBy { it.cycling.score }.take(3)
+    }
 }
 
 class AirViewModel(application: Application) : AndroidViewModel(application) {

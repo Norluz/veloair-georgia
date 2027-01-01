@@ -101,18 +101,24 @@ import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 
-private enum class GoogleMapLayer(val labelKa: String, val lyrs: String) {
-    ROADMAP("Google რუკა", "m"),
-    HYBRID("სატელიტი", "y"),
-    TERRAIN("რელიეფი", "p")
+private enum class GoogleMapLayer(
+    val labelKa: String,
+    val lyrs: String,
+    val maxZoom: Int,
+    val tilePx: Int,
+    val scaleParam: Int
+) {
+    ROADMAP("Google რუკა", "m", 20, 256, 1),
+    HYBRID("სატელიტი", "y", 20, 256, 1),
+    TERRAIN("რელიეფი", "p", 15, 256, 1)
 }
 
 private fun createGoogleTileSource(layer: GoogleMapLayer): OnlineTileSourceBase {
     return object : OnlineTileSourceBase(
         "Google_${layer.name}_KA",
         0,
-        20,
-        512,
+        layer.maxZoom,
+        layer.tilePx,
         ".png",
         arrayOf(
             "https://mt0.google.com/vt/",
@@ -122,10 +128,10 @@ private fun createGoogleTileSource(layer: GoogleMapLayer): OnlineTileSourceBase 
         )
     ) {
         override fun getTileURLString(pMapTileIndex: Long): String {
-            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val z = MapTileIndex.getZoom(pMapTileIndex).coerceAtMost(layer.maxZoom)
             val x = MapTileIndex.getX(pMapTileIndex)
             val y = MapTileIndex.getY(pMapTileIndex)
-            return "${baseUrl}lyrs=${layer.lyrs}&hl=ka&scale=2&x=$x&y=$y&z=$z"
+            return "${baseUrl}lyrs=${layer.lyrs}&hl=ka&scale=${layer.scaleParam}&x=$x&y=$y&z=$z"
         }
     }
 }
@@ -222,7 +228,12 @@ fun MapScreen(
     }
 
     DisposableEffect(Unit) {
-        Configuration.getInstance().userAgentValue = "Mozilla/5.0 (Linux; Android 14) VeloAirGeorgia/1.6"
+        Configuration.getInstance().apply {
+            userAgentValue = "Mozilla/5.0 (Linux; Android 14) ihaeri/2.1"
+            cacheMapTileCount = 32
+            tileDownloadThreads = 4
+            tileFileSystemThreads = 4
+        }
         onDispose {}
     }
 
@@ -256,11 +267,13 @@ fun MapScreen(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 MapView(ctx).apply {
+                    setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
                     setTileSource(tileSources[activeLayer])
                     setMultiTouchControls(true)
                     isTilesScaledToDpi = true
+                    isFlingEnabled = true
                     minZoomLevel = 6.5
-                    maxZoomLevel = 20.0
+                    maxZoomLevel = activeLayer.maxZoom.toDouble()
                     controller.setZoom(if (state.mapFocusTarget != null) 14.5 else 12.5)
                     controller.setCenter(initialCenter)
                     mapViewRef = this
@@ -270,7 +283,13 @@ fun MapScreen(
                 mapViewRef = mapView
                 val desiredSource = tileSources[activeLayer]
                 if (desiredSource != null && mapView.tileProvider.tileSource.name() != desiredSource.name()) {
+                    mapView.tileProvider.clearTileCache()
                     mapView.setTileSource(desiredSource)
+                    mapView.maxZoomLevel = activeLayer.maxZoom.toDouble()
+                    if (mapView.zoomLevelDouble > activeLayer.maxZoom.toDouble()) {
+                        mapView.controller.setZoom(activeLayer.maxZoom.toDouble())
+                    }
+                    mapView.invalidate()
                 }
 
                 val overlayKey = "${state.stations.size}|${state.mapFilterPollutant?.name}|$showClimbsOverlay|$showParksOverlay|${tappedPointEstimate?.lat}|${tappedPointEstimate?.lon}|${tappedPointEstimate?.labelKa}|${state.userLatLon}|${activeRoute?.toLat}|${activeRoute?.toLon}|${activeRoute?.mode?.name}"
