@@ -1,7 +1,14 @@
 package ge.veloair.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,26 +23,38 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,13 +65,17 @@ import ge.veloair.app.alerts.VeloNotificationHelper
 import ge.veloair.app.data.AlertSettings
 import ge.veloair.app.data.AqiLevel
 import ge.veloair.app.data.PollutantType
+import ge.veloair.app.data.nowGeorgia
 import ge.veloair.app.ui.UpdateUiState
 import ge.veloair.app.ui.theme.VeloColors
+import java.net.URLEncoder
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun GuideAndUpdateScreen(
     updateState: UpdateUiState,
     alertSettings: AlertSettings,
+    selectedCity: String,
     onUpdateAlertSettings: (AlertSettings) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onTestAlertPopup: () -> Unit,
@@ -241,6 +264,11 @@ fun GuideAndUpdateScreen(
             }
         }
 
+        // Bug / Issue Report Card for Antigravity
+        item {
+            AntigravityBugReportCard(selectedCity = selectedCity)
+        }
+
         // Official AQI Levels Section
         item {
             Text(
@@ -385,6 +413,173 @@ fun GuideAndUpdateScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = VeloColors.TextMuted
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AntigravityBugReportCard(selectedCity: String) {
+    val context = LocalContext.current
+    val categories = listOf("ბაგი / შეცდომა", "რუკა / GPS", "დიზაინი / ეკრანი", "ახალი იდეა")
+    var selectedCategory by remember { mutableStateOf(categories.first()) }
+    var titleInput by remember { mutableStateOf("") }
+    var detailsInput by remember { mutableStateOf("") }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+
+    fun buildReportBody(): String {
+        val nowStr = nowGeorgia().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
+        return buildString {
+            appendLine("### კატეგორია: $selectedCategory")
+            appendLine()
+            appendLine(detailsInput.trim().ifBlank { "აღწერა არ არის მითითებული" })
+            appendLine()
+            appendLine("---")
+            appendLine("**ავტომატური დიაგნოსტიკა (Antigravity Fix):**")
+            appendLine("- აპლიკაცია: `ihaeri v${BuildConfig.VERSION_NAME}` (code ${BuildConfig.VERSION_CODE})")
+            appendLine("- მოწყობილობა: `${Build.MANUFACTURER} ${Build.MODEL}`")
+            appendLine("- Android: `Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})`")
+            appendLine("- არჩეული ქალაქი: `$selectedCity`")
+            appendLine("- დრო (თბილისი): `$nowStr`")
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.BugReport,
+                    contentDescription = null,
+                    tint = VeloColors.AccentTeal,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "ბაგის გაგზავნა Antigravity-სთვის",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = VeloColors.TextPrimary
+                    )
+                    Text(
+                        text = "გაიგზავნება GitHub Issues-ში მოწყობილობის დიაგნოსტიკით — Antigravity წაიკითხავს და დაფიქსავს",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VeloColors.TextSecondary
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                categories.forEach { cat ->
+                    val sel = selectedCategory == cat
+                    FilterChip(
+                        selected = sel,
+                        onClick = { selectedCategory = cat },
+                        label = { Text(cat, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VeloColors.AccentTeal.copy(alpha = 0.2f),
+                            selectedLabelColor = VeloColors.AccentTeal,
+                            containerColor = VeloColors.SurfaceElevated,
+                            labelColor = VeloColors.TextSecondary
+                        )
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = titleInput,
+                onValueChange = { titleInput = it; statusMsg = null },
+                label = { Text("მოკლე სათაური") },
+                placeholder = { Text("მაგ: რუკაზე ზუმი ნელა მუშაობს", style = MaterialTheme.typography.bodySmall) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = VeloColors.AccentTeal,
+                    unfocusedBorderColor = VeloColors.Border,
+                    focusedTextColor = VeloColors.TextPrimary,
+                    unfocusedTextColor = VeloColors.TextPrimary
+                )
+            )
+
+            OutlinedTextField(
+                value = detailsInput,
+                onValueChange = { detailsInput = it; statusMsg = null },
+                label = { Text("აღწერეთ პრობლემა ან სურვილი") },
+                minLines = 3,
+                maxLines = 5,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = VeloColors.AccentTeal,
+                    unfocusedBorderColor = VeloColors.Border,
+                    focusedTextColor = VeloColors.TextPrimary,
+                    unfocusedTextColor = VeloColors.TextPrimary
+                )
+            )
+
+            if (statusMsg != null) {
+                Text(
+                    text = statusMsg!!,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VeloColors.AccentTeal
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        val issueTitle = "[${selectedCategory}] " + titleInput.trim().ifBlank { "მომხმარებლის რეპორტი" }
+                        val issueBody = buildReportBody()
+                        val url = "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/issues/new" +
+                            "?title=${URLEncoder.encode(issueTitle, "UTF-8")}" +
+                            "&body=${URLEncoder.encode(issueBody, "UTF-8")}" +
+                            "&labels=bug"
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            statusMsg = "გაიხსნა GitHub Issue — დააჭირეთ Submit და Antigravity მაშინვე ნახავს!"
+                        }.onFailure {
+                            statusMsg = "ბრაუზერის გახსნა ვერ მოხერხდა — გამოიყენეთ კოპირება."
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VeloColors.AccentTeal,
+                        contentColor = VeloColors.Background
+                    )
+                ) {
+                    Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("გაგზავნა", style = MaterialTheme.typography.labelLarge)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val fullText = "[$selectedCategory] ${titleInput.trim()}\n\n${buildReportBody()}"
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("ihaeri_bug_report", fullText))
+                        statusMsg = "დაკოპირდა! შეგიძლიათ პირდაპირ ჩასვათ Antigravity-ში."
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, VeloColors.Border)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("კოპირება", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

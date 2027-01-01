@@ -461,6 +461,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                 AppTab.GUIDE -> GuideAndUpdateScreen(
                                     updateState = state.updateState,
                                     alertSettings = state.alertSettings,
+                                    selectedCity = state.selectedCity,
                                     onUpdateAlertSettings = vm::updateAlertSettings,
                                     onRequestNotificationPermission = {
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
