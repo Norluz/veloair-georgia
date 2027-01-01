@@ -5,9 +5,29 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+
+data class HourlyForecastItem(
+    val hourLabel: String,
+    val tempC: Double,
+    val rainProbPct: Int,
+    val windKmh: Double,
+    val weatherCode: Int,
+    val conditionKa: String
+)
+
+data class DailyForecastItem(
+    val dayLabelKa: String,
+    val minTempC: Double,
+    val maxTempC: Double,
+    val rainProbPct: Int,
+    val maxWindKmh: Double,
+    val conditionKa: String
+)
 
 data class WeatherSnapshot(
     val temperatureC: Double,
@@ -19,8 +39,28 @@ data class WeatherSnapshot(
     val tempDeltaNext3h: Double,
     val tempDeltaPast3h: Double,
     val rainNext3hMm: Double,
-    val observedAtKa: String
-)
+    val observedAtKa: String,
+    val hourlyNext12: List<HourlyForecastItem> = emptyList(),
+    val dailyNext5: List<DailyForecastItem> = emptyList()
+) {
+    fun syncedWeatherAirAdviceKa(aqiLevel: AqiLevel): String {
+        val nextRainProb = hourlyNext12.take(4).maxOfOrNull { it.rainProbPct } ?: 0
+        return when {
+            nextRainProb >= 55 || rainNext3hMm >= 0.8 ->
+                "მოსალოდნელია წვიმა ($nextRainProb%) — ნალექი გაასუფთავებს ჰაერს მტვრისგან, თუმცა სველი ასფალტი სრიალაა ველოსიპედისთვის."
+            windKmh >= 22.0 ->
+                "ძლიერი ქარი (${windKmh.toInt()} კმ/სთ) ფანტავს გამონაბოლქვს და ასუფთავებს ჰაერს, თუმცა ველოთი გვერდით/საპირისპირო ქარს მიაქციეთ ყურადღება."
+            windKmh < 6.0 && temperatureC < 7.0 && aqiLevel.rank >= AqiLevel.MODERATE.rank ->
+                "უყარო და ცივი ამინდია — დაბინძურება დაბლობში გროვდება. სჯობს მაღლობზე (მაგ: ლისი ან მთაწმინდა) ასვლა."
+            temperatureC >= 25.0 && weatherCode <= 1 ->
+                "მზიანი და თბილი ამინდია — შუადღეს ოზონი (O₃) იმატებს; სუფთა ჰაერისთვის საუკეთესოა დილა ან საღამო."
+            aqiLevel == AqiLevel.GOOD || aqiLevel == AqiLevel.FAIR ->
+                "ამინდიც (${conditionKa}) და ჰაერის ხარისხიც (${aqiLevel.labelKa}) სრულ ჰარმონიაშია — მშვენიერი დროა გასვლისთვის!"
+            else ->
+                "ამინდი: $conditionKa (${String.format("%.1f", temperatureC)}°C), ჰაერი: ${aqiLevel.labelKa}. დაგეგმეთ გასვლა ტემპერატურისა და ქარის გათვალისწინებით."
+        }
+    }
+}
 
 enum class AlertSeverity { INFO, WARNING, CRITICAL }
 
@@ -43,13 +83,14 @@ object WeatherApi {
         val url = "https://api.open-meteo.com/v1/forecast" +
             "?latitude=$lat&longitude=$lon" +
             "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code" +
-            "&hourly=temperature_2m,precipitation" +
-            "&past_hours=6&forecast_hours=12" +
+            "&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max" +
+            "&past_hours=6&forecast_days=5" +
             "&timezone=Asia%2FTbilisi"
 
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "VeloAirGeorgia/1.4 (Android)")
+            .header("User-Agent", "ihaeri/1.8 (Android)")
             .build()
 
         runCatching {
@@ -70,12 +111,17 @@ object WeatherApi {
                 var deltaNext3h = 0.0
                 var deltaPast3h = 0.0
                 var rainNext3h = 0.0
+                val hourlyList = mutableListOf<HourlyForecastItem>()
 
                 val hourly = json.optJSONObject("hourly")
                 if (hourly != null) {
                     val times = hourly.optJSONArray("time")
                     val temps = hourly.optJSONArray("temperature_2m")
                     val precips = hourly.optJSONArray("precipitation")
+                    val probs = hourly.optJSONArray("precipitation_probability")
+                    val winds = hourly.optJSONArray("wind_speed_10m")
+                    val codes = hourly.optJSONArray("weather_code")
+
                     if (times != null && temps != null) {
                         val nowHourPrefix = nowGeorgia().toLocalDateTime().toString().take(13)
                         var nowIdx = -1
@@ -85,7 +131,7 @@ object WeatherApi {
                                 break
                             }
                         }
-                        if (nowIdx < 0) nowIdx = (times.length() / 3).coerceAtLeast(0)
+                        if (nowIdx < 0) nowIdx = 6.coerceAtMost((temps.length() - 1).coerceAtLeast(0))
 
                         val pastIdx = (nowIdx - 3).coerceAtLeast(0)
                         val nextIdx = (nowIdx + 3).coerceAtMost(temps.length() - 1)
@@ -98,6 +144,55 @@ object WeatherApi {
                             for (i in nowIdx..nextIdx) {
                                 rainNext3h += precips.optDouble(i, 0.0)
                             }
+                        }
+
+                        val endHour = (nowIdx + 12).coerceAtMost(temps.length() - 1)
+                        for (i in nowIdx..endHour) {
+                            val tStr = times.optString(i, "")
+                            val hLabel = if (i == nowIdx) "ახლა" else tStr.substringAfter("T", "").take(5)
+                            val hTemp = temps.optDouble(i, temp)
+                            val hProb = probs?.optInt(i, 0) ?: 0
+                            val hWind = winds?.optDouble(i, wind) ?: wind
+                            val hCode = codes?.optInt(i, code) ?: code
+                            hourlyList.add(
+                                HourlyForecastItem(
+                                    hourLabel = hLabel,
+                                    tempC = hTemp,
+                                    rainProbPct = hProb,
+                                    windKmh = hWind,
+                                    weatherCode = hCode,
+                                    conditionKa = weatherCodeToKa(hCode)
+                                )
+                            )
+                        }
+                    }
+                }
+
+                val dailyList = mutableListOf<DailyForecastItem>()
+                val daily = json.optJSONObject("daily")
+                if (daily != null) {
+                    val dTimes = daily.optJSONArray("time")
+                    val dMax = daily.optJSONArray("temperature_2m_max")
+                    val dMin = daily.optJSONArray("temperature_2m_min")
+                    val dProb = daily.optJSONArray("precipitation_probability_max")
+                    val dWind = daily.optJSONArray("wind_speed_10m_max")
+                    val dCode = daily.optJSONArray("weather_code")
+                    if (dTimes != null && dMax != null && dMin != null) {
+                        val count = minOf(dTimes.length(), 5)
+                        for (i in 0 until count) {
+                            val dateStr = dTimes.optString(i, "")
+                            val dayLabel = formatDayLabelKa(dateStr, i)
+                            val wCode = dCode?.optInt(i, 0) ?: 0
+                            dailyList.add(
+                                DailyForecastItem(
+                                    dayLabelKa = dayLabel,
+                                    minTempC = dMin.optDouble(i, temp),
+                                    maxTempC = dMax.optDouble(i, temp),
+                                    rainProbPct = dProb?.optInt(i, 0) ?: 0,
+                                    maxWindKmh = dWind?.optDouble(i, 0.0) ?: 0.0,
+                                    conditionKa = weatherCodeToKa(wCode)
+                                )
+                            )
                         }
                     }
                 }
@@ -118,7 +213,9 @@ object WeatherApi {
                     tempDeltaNext3h = deltaNext3h,
                     tempDeltaPast3h = deltaPast3h,
                     rainNext3hMm = rainNext3h,
-                    observedAtKa = observedKa
+                    observedAtKa = observedKa,
+                    hourlyNext12 = hourlyList,
+                    dailyNext5 = dailyList
                 )
             }
         }.getOrNull()
@@ -135,7 +232,6 @@ object WeatherApi {
         val alerts = mutableListOf<ChangeAlert>()
 
         if (tempAlertsEnabled && weather != null) {
-            // 1. Live temperature change since last check
             if (prevTempC != null && abs(weather.temperatureC - prevTempC) >= 2.0) {
                 val diff = weather.temperatureC - prevTempC
                 val isDrop = diff < 0
@@ -154,7 +250,6 @@ object WeatherApi {
                     )
                 )
             } else if (abs(weather.tempDeltaNext3h) >= 3.0) {
-                // 2. Upcoming 3-hour sharp temperature drop or rise
                 val isDrop = weather.tempDeltaNext3h < 0
                 alerts.add(
                     ChangeAlert(
@@ -175,7 +270,6 @@ object WeatherApi {
                 )
             }
 
-            // 3. Strong wind or upcoming rain alert for cyclists & walkers
             if (weather.windKmh >= 26.0) {
                 alerts.add(
                     ChangeAlert(
@@ -230,6 +324,25 @@ object WeatherApi {
         }
 
         return alerts
+    }
+
+    private fun formatDayLabelKa(dateStr: String, index: Int): String {
+        if (index == 0) return "დღეს"
+        if (index == 1) return "ხვალ"
+        return try {
+            val d = LocalDate.parse(dateStr.take(10))
+            when (d.dayOfWeek) {
+                DayOfWeek.MONDAY -> "ორშაბათი"
+                DayOfWeek.TUESDAY -> "სამშაბათი"
+                DayOfWeek.WEDNESDAY -> "ოთხშაბათი"
+                DayOfWeek.THURSDAY -> "ხუთშაბათი"
+                DayOfWeek.FRIDAY -> "პარასკევი"
+                DayOfWeek.SATURDAY -> "შაბათი"
+                DayOfWeek.SUNDAY -> "კვირა"
+            }
+        } catch (_: Exception) {
+            dateStr
+        }
     }
 
     private fun weatherCodeToKa(code: Int): String = when (code) {

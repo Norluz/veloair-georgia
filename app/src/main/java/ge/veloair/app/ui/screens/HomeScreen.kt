@@ -238,10 +238,10 @@ fun HomeScreen(
                 )
             }
 
-            // Live Weather & Temperature Change Strip
+            // Live Weather & Synchronized 12h / 5-Day Forecast Card
             state.weather?.let { w ->
                 item {
-                    WeatherStripCard(weather = w)
+                    WeatherStripCard(weather = w, aqiLevel = station.overallLevel)
                 }
             }
 
@@ -712,7 +712,11 @@ private fun CyclingHeroCard(
 }
 
 @Composable
-private fun WeatherStripCard(weather: WeatherSnapshot) {
+private fun WeatherStripCard(
+    weather: WeatherSnapshot,
+    aqiLevel: ge.veloair.app.data.AqiLevel
+) {
+    var show5Day by remember { mutableStateOf(false) }
     val delta = weather.tempDeltaNext3h
     val deltaColor = when {
         delta <= -2.5 -> Color(0xFF38BDF8)
@@ -720,80 +724,209 @@ private fun WeatherStripCard(weather: WeatherSnapshot) {
         else -> VeloColors.TextSecondary
     }
     val deltaText = when {
-        delta <= -0.5 -> "↓ ${String.format("%.1f", delta)}°C (3 სთ-ში)"
-        delta >= 0.5 -> "↑ +${String.format("%.1f", delta)}°C (3 სთ-ში)"
+        delta <= -0.5 -> "↓ ${String.format("%.1f", delta)}°C (3 სთ)"
+        delta >= 0.5 -> "↑ +${String.format("%.1f", delta)}°C (3 სთ)"
         else -> "სტაბილური (3 სთ)"
     }
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
         border = BorderStroke(1.dp, VeloColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Thermostat,
-                    contentDescription = null,
-                    tint = VeloColors.AccentTeal,
-                    modifier = Modifier.size(26.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Column {
-                    Row(verticalAlignment = Alignment.Bottom) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Thermostat,
+                        contentDescription = null,
+                        tint = VeloColors.AccentTeal,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "${String.format("%.1f", weather.temperatureC)}°C",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = VeloColors.TextPrimary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = weather.conditionKa,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VeloColors.TextSecondary
+                            )
+                        }
                         Text(
-                            text = "${String.format("%.1f", weather.temperatureC)}°C",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = VeloColors.TextPrimary
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = weather.conditionKa,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VeloColors.TextSecondary
+                            text = "იგრძნობა ${String.format("%.1f", weather.feelsLikeC)}°C • ქარი ${weather.windKmh.toInt()} კმ/სთ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VeloColors.TextMuted
                         )
                     }
-                    Text(
-                        text = "იგრძნობა ${String.format("%.1f", weather.feelsLikeC)}°C • ქარი ${weather.windKmh.toInt()} კმ/სთ",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VeloColors.TextMuted
-                    )
+                }
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = deltaColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = deltaText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = deltaColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.WaterDrop,
+                            contentDescription = null,
+                            tint = VeloColors.AccentBlue,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "${weather.humidityPct}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VeloColors.TextMuted
+                        )
+                    }
                 }
             }
 
-            Column(horizontalAlignment = Alignment.End) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = deltaColor.copy(alpha = 0.16f)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Synchronized Weather + Air Quality Advisory
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = VeloColors.SurfaceElevated,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = weather.syncedWeatherAirAdviceKa(aqiLevel),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VeloColors.AccentTeal,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+
+            // 12-Hour Forecast Strip
+            if (weather.hourlyNext12.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    weather.hourlyNext12.forEach { h ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = VeloColors.SurfaceElevated,
+                            border = BorderStroke(
+                                1.dp,
+                                if (h.hourLabel == "ახლა") VeloColors.AccentTeal.copy(alpha = 0.5f) else VeloColors.Border
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = h.hourLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (h.hourLabel == "ახლა") VeloColors.AccentTeal else VeloColors.TextMuted
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${String.format("%.0f", h.tempC)}°",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = VeloColors.TextPrimary
+                                )
+                                if (h.rainProbPct >= 15) {
+                                    Text(
+                                        text = "${h.rainProbPct}% წვ.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VeloColors.AccentBlue
+                                    )
+                                } else {
+                                    Text(
+                                        text = "${h.windKmh.toInt()} კმ/ს",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VeloColors.TextMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Expandable 5-Day Forecast
+            if (weather.dailyNext5.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { show5Day = !show5Day }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = deltaText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = deltaColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        text = "5-დღიანი ამინდის პროგნოზი (თბილისის დროით)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VeloColors.TextSecondary
+                    )
+                    Text(
+                        text = if (show5Day) "დამალვა ▲" else "ნახვა ▼",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VeloColors.AccentTeal
                     )
                 }
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.WaterDrop,
-                        contentDescription = null,
-                        tint = VeloColors.AccentBlue,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = "${weather.humidityPct}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VeloColors.TextMuted
-                    )
+
+                AnimatedVisibility(visible = show5Day) {
+                    Column(
+                        modifier = Modifier.padding(top = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        weather.dailyNext5.forEach { d ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(VeloColors.SurfaceElevated)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = d.dayLabelKa,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = VeloColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "${d.conditionKa} • წვიმა ${d.rainProbPct}% • ქარი ${d.maxWindKmh.toInt()} კმ/სთ",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VeloColors.TextMuted
+                                    )
+                                }
+                                Text(
+                                    text = "${String.format("%.0f", d.minTempC)}° / ${String.format("%.0f", d.maxTempC)}°",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = VeloColors.AccentTeal
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
