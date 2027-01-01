@@ -25,11 +25,34 @@ jobs:
       - name: Download Noto Sans Georgian fonts
         run: |
           mkdir -p app/src/main/res/font
-          BASE="https://raw.githubusercontent.com/notofonts/georgian/main/fonts/NotoSansGeorgian/hinted/ttf"
-          curl -fSL "$BASE/NotoSansGeorgian-Regular.ttf"  -o app/src/main/res/font/noto_sans_georgian_regular.ttf
-          curl -fSL "$BASE/NotoSansGeorgian-Medium.ttf"   -o app/src/main/res/font/noto_sans_georgian_medium.ttf
-          curl -fSL "$BASE/NotoSansGeorgian-SemiBold.ttf" -o app/src/main/res/font/noto_sans_georgian_semibold.ttf
-          curl -fSL "$BASE/NotoSansGeorgian-Bold.ttf"     -o app/src/main/res/font/noto_sans_georgian_bold.ttf
+          python3 - << 'EOF'
+          import re, urllib.request
+
+          css_url = "https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;500;600;700"
+          req = urllib.request.Request(css_url, headers={"User-Agent": "curl/8.0"})
+          css = urllib.request.urlopen(req).read().decode("utf-8")
+
+          weight_map = {
+              "400": "noto_sans_georgian_regular.ttf",
+              "500": "noto_sans_georgian_medium.ttf",
+              "600": "noto_sans_georgian_semibold.ttf",
+              "700": "noto_sans_georgian_bold.ttf",
+          }
+
+          blocks = re.findall(r"@font-face\s*\{([^}]+)\}", css)
+          downloaded = set()
+          for block in blocks:
+              w = re.search(r"font-weight:\s*(\d+)", block)
+              u = re.search(r"url\((https://[^)]+\.ttf)\)", block)
+              if w and u and w.group(1) in weight_map:
+                  fname = weight_map[w.group(1)]
+                  out_path = f"app/src/main/res/font/{fname}"
+                  urllib.request.urlretrieve(u.group(1), out_path)
+                  downloaded.add(w.group(1))
+                  print(f"Downloaded {fname} from {u.group(1)}")
+
+          assert len(downloaded) == 4, f"Expected 4 weights, got {downloaded}"
+          EOF
           ls -lh app/src/main/res/font/
 
       - name: Prepare Android release signing keystore
