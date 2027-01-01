@@ -448,7 +448,27 @@ private fun UnifiedHeroCard(
     val displayScore = if (isWalking) station.walking.score else station.cycling.score
     val displayVerdict = if (isWalking) station.walking.verdictKa else station.cycling.verdictKa
     val displaySummary = if (isWalking) station.walking.summaryKa else station.cycling.summaryKa
-    val scoreLabel = if (isWalking) "სეირნობა" else "ველო-ქულა"
+    val scoreLabel = if (isWalking) "ჰაერის ქულა" else "ჰაერის ქულა"
+    val nowRecommendedKa = when {
+        displayScore >= 80 -> if (isWalking) {
+            "ახლა რეკომენდებულია: 🚶 თავისუფალი სეირნობა (60+ წთ) • 🚲 ველო-გასვლაც იდეალურია"
+        } else {
+            "ახლა რეკომენდებულია: 🚲 ინტენსიური ველო-გასვლა და აღმართები • 🚶 სეირნობაც იდეალურია"
+        }
+        displayScore >= 65 -> if (isWalking) {
+            "ახლა რეკომენდებულია: 🚶 სასიამოვნო სეირნობა პარკებსა და მშვიდ ქუჩებში"
+        } else {
+            "ახლა რეკომენდებულია: 🚲 კარგი ველო-გასვლა — უპირატესობა პარკებსა და ველობილიკებს"
+        }
+        displayScore >= 45 -> if (isWalking) {
+            "ახლა რეკომენდებულია: 🌳 მოკლე სეირნობა პარკში (30 წთ) — მოერიდე მთავარ გამზირებს"
+        } else {
+            "ახლა რეკომენდებულია: 🚲 მშვიდი ტემპი (დაბალი პულსი) — მოერიდე საცობებსა და გამზირებს"
+        }
+        displayScore >= 25 -> "ახლა რეკომენდებულია: 😷 შეამცირე გარეთ ყოფნა — გადადე ინტენსიური ვარჯიში"
+        displayScore > 0 -> "ახლა რეკომენდებულია: 🏠 დარჩი დახურულ სივრცეში — მოერიდე გარეთ აქტივობას"
+        else -> "მიმდინარეობს ჰაერის მონაცემების განახლება..."
+    }
     val moodEmoji = EmojiHelper.aqiMoodEmoji(station.overallLevel, isWalking)
 
     var emojiPopped by remember { mutableStateOf(false) }
@@ -617,6 +637,21 @@ private fun UnifiedHeroCard(
                             )
                         }
                     }
+                }
+
+                // Prominent "Recommended Right Now" Callout Box (visible immediately on launch!)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = accent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = nowRecommendedKa,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VeloColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
                 }
 
                 // Compact Inline Weather & Last Updated Footer
