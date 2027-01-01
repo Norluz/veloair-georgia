@@ -118,7 +118,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text(
-                                    text = "ველოჰაერი",
+                                    text = "ihaeri",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = VeloColors.TextPrimary
                                 )

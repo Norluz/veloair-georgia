@@ -99,7 +99,7 @@ jobs:
           VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          APK_DST="$RUNNER_TEMP/VeloAir-Georgia-v${VERSION}.apk"
+          APK_DST="$RUNNER_TEMP/ihaeri-v${VERSION}.apk"
           cp "$APK_SRC" "$APK_DST"
           echo "apk_path=$APK_DST" >> "$GITHUB_OUTPUT"
           ls -lh "$APK_DST"
@@ -107,7 +107,7 @@ jobs:
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VeloAir-Georgia-v${{ steps.meta.outputs.version }}
+          name: ihaeri-v${{ steps.meta.outputs.version }}
           path: ${{ steps.meta.outputs.apk_path }}
 
       - name: Publish GitHub Release for 1-click in-app updates
@@ -120,6 +120,6 @@ jobs:
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "ველოჰაერი $TAG" \
-              --notes "სიახლეები $TAG-ში: დაემატა ტემპერატურის ვარდნის/მატების, ქარის, წვიმისა და ჰაერის ხარისხის ცვლილების Popup და Android შეტყობინებები (Google Material 3 და Android 13+ WorkManager სტანდარტებით), ცოცხალი ამინდის პანელი და კონფიდენციალურობის წესები."
+              --title "ihaeri $TAG" \
+              --notes "აპლიკაციის სახელი შეიცვალა და გახდა ihaeri ($TAG)."
           fi
