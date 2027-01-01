@@ -91,6 +91,17 @@ class AppUpdater {
         val apkFile = File(updatesDir, "veloair-${release.versionName}.apk")
         if (apkFile.exists()) apkFile.delete()
 
+        val parsedUri = Uri.parse(release.apkDownloadUrl)
+        val host = parsedUri.host?.lowercase().orEmpty()
+        val allowedHosts = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com"
+        )
+        if (parsedUri.scheme != "https" || host !in allowedHosts) {
+            throw SecurityException("არასანდო განახლების ბმული დაბლოკილია")
+        }
+
         val req = Request.Builder()
             .url(release.apkDownloadUrl)
             .header("User-Agent", "VeloAirGeorgia/${BuildConfig.VERSION_NAME}")
@@ -118,6 +129,10 @@ class AppUpdater {
                     output.flush()
                 }
             }
+        }
+        if (apkFile.length() < 100_000L) {
+            apkFile.delete()
+            throw IllegalStateException("ჩამოტვირთული APK ფაილი დაზიანებულია")
         }
         onProgress(1f)
         apkFile

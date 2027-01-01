@@ -6,6 +6,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -56,10 +57,11 @@ class AirGovApi {
         withContext(Dispatchers.IO) {
             val now = nowGeorgia()
             val from = now.minusDays(30)
+            val encodedCode = URLEncoder.encode(stationCode, "UTF-8")
             val url = "https://air.gov.ge/api/get_data_1hour/" +
                 "?from_date_time=${from.format(queryFmt)}" +
                 "&to_date_time=${now.format(queryFmt)}" +
-                "&station_code=$stationCode" +
+                "&station_code=$encodedCode" +
                 "&municipality_id=all" +
                 "&substance=all" +
                 "&last_data=false" +
@@ -74,8 +76,9 @@ class AirGovApi {
 
     suspend fun fetchStation365Pie(stationCode: String): PieSummary365? =
         withContext(Dispatchers.IO) {
+            val encodedCode = URLEncoder.encode(stationCode, "UTF-8")
             val url = "https://air.gov.ge/api/get_pie_chart_data/" +
-                "?st_code=$stationCode&days=365&substance_name=all"
+                "?st_code=$encodedCode&days=365&substance_name=all"
             val body = executeGet(url)
             val obj = JSONObject(body)
             PieSummary365(

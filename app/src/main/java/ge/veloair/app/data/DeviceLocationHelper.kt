@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
+import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -49,7 +51,7 @@ object DeviceLocationHelper {
             return bestLast.latitude to bestLast.longitude
         }
 
-        // 2. Request fresh single location fix with 6s timeout
+        // 2. Request fresh single location fix (modern API 30+ on Android 11+, legacy fallback below)
         val activeProvider = when {
             runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false) ->
                 LocationManager.NETWORK_PROVIDER
@@ -61,19 +63,38 @@ object DeviceLocationHelper {
         if (activeProvider != null) {
             val fresh = withTimeoutOrNull(6000L) {
                 suspendCancellableCoroutine<Pair<Double, Double>?> { cont ->
-                    val listener = object : LocationListener {
-                        override fun onLocationChanged(location: Location) {
-                            runCatching { lm.removeUpdates(this) }
-                            if (cont.isActive) cont.resume(location.latitude to location.longitude)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val signal = CancellationSignal()
+                        cont.invokeOnCancellation { signal.cancel() }
+                        try {
+                            lm.getCurrentLocation(
+                                activeProvider,
+                                signal,
+                                ContextCompat.getMainExecutor(context)
+                            ) { location ->
+                                if (cont.isActive) {
+                                    cont.resume(location?.let { it.latitude to it.longitude })
+                                }
+                            }
+                        } catch (_: Exception) {
+                            if (cont.isActive) cont.resume(null)
                         }
-                    }
-                    try {
-                        lm.requestSingleUpdate(activeProvider, listener, Looper.getMainLooper())
-                        cont.invokeOnCancellation {
-                            runCatching { lm.removeUpdates(listener) }
+                    } else {
+                        val listener = object : LocationListener {
+                            override fun onLocationChanged(location: Location) {
+                                runCatching { lm.removeUpdates(this) }
+                                if (cont.isActive) cont.resume(location.latitude to location.longitude)
+                            }
                         }
-                    } catch (_: Exception) {
-                        if (cont.isActive) cont.resume(null)
+                        try {
+                            @Suppress("DEPRECATION")
+                            lm.requestSingleUpdate(activeProvider, listener, Looper.getMainLooper())
+                            cont.invokeOnCancellation {
+                                runCatching { lm.removeUpdates(listener) }
+                            }
+                        } catch (_: Exception) {
+                            if (cont.isActive) cont.resume(null)
+                        }
                     }
                 }
             }

@@ -228,6 +228,10 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectCity(city: String) {
+        if (city == "ჩემი ლოკაცია") {
+            refreshUserLocation(switchToMyLocation = true)
+            return
+        }
         alertPrefs.saveSelectedCity(city)
         _uiState.update { current ->
             val officialPool = if (city == "ყველა") current.stations else current.stations.filter { it.cityKa == city }
