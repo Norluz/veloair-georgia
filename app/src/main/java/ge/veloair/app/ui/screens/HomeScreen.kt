@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -60,6 +61,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ge.veloair.app.data.AirInterpolator
+import ge.veloair.app.data.GeorgianCyclingClimbs
 import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.StationData
@@ -75,6 +78,7 @@ fun HomeScreen(
     onSelectCity: (String) -> Unit,
     onSelectStation: (StationData) -> Unit,
     onOpenDetails: (StationData) -> Unit,
+    onOpenClimbs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val station = state.selectedStation
@@ -220,6 +224,70 @@ fun HomeScreen(
             // Detailed Cycling Advice Card
             item {
                 CyclingAdviceCard(station = station)
+            }
+
+            // Quick Climbs Preview Card (Lisi Climb & popular routes)
+            item {
+                val lisi = GeorgianCyclingClimbs.all.first()
+                val lisiEst = remember(state.stations) {
+                    AirInterpolator.estimateForPoint(
+                        lat = lisi.lat,
+                        lon = lisi.lon,
+                        labelKa = lisi.nameKa,
+                        stations = state.stations,
+                        targetElevationM = (lisi.startElevationM + lisi.summitElevationM) / 2,
+                        climbGradientPct = lisi.avgGradientPct
+                    )
+                }
+                Surface(
+                    onClick = onOpenClimbs,
+                    shape = RoundedCornerShape(20.dp),
+                    color = VeloColors.Surface,
+                    border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = VeloColors.AccentTeal.copy(alpha = 0.14f),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Terrain,
+                                    contentDescription = null,
+                                    tint = VeloColors.AccentTeal,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "აღმართების დახრა და ჰაერი",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = VeloColors.TextPrimary
+                            )
+                            Text(
+                                text = if (lisiEst != null) {
+                                    "ლისის აღმართი (6.6% • +205 მ): ჰაერი ~${lisiEst.cycling.score}/100 (${lisiEst.overallLevel.shortKa})"
+                                } else {
+                                    "ლისის აღმართი, კუს ტბა, მთაწმინდა, წყნეთი, კოჯორი..."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VeloColors.TextSecondary
+                            )
+                        }
+                        Text(
+                            text = "ყველა →",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = VeloColors.AccentTeal
+                        )
+                    }
+                }
             }
 
             // Pollutants Section Header

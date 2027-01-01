@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +52,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import ge.veloair.app.ui.AirViewModel
 import ge.veloair.app.ui.AppTab
 import ge.veloair.app.ui.components.UpdateAvailableDialog
+import ge.veloair.app.ui.screens.ClimbsScreen
 import ge.veloair.app.ui.screens.GuideAndUpdateScreen
 import ge.veloair.app.ui.screens.HomeScreen
 import ge.veloair.app.ui.screens.MapScreen
@@ -191,6 +193,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
             ) {
                 val tabs = listOf(
                     AppTab.HOME to Icons.Rounded.Home,
+                    AppTab.CLIMBS to Icons.Rounded.Terrain,
                     AppTab.MAP to Icons.Rounded.Map,
                     AppTab.STATIONS to Icons.Rounded.List,
                     AppTab.GUIDE to Icons.Rounded.Info
@@ -266,7 +269,19 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                             state = state,
                             onSelectCity = vm::selectCity,
                             onSelectStation = vm::selectStation,
-                            onOpenDetails = vm::openStationDetails
+                            onOpenDetails = vm::openStationDetails,
+                            onOpenClimbs = { vm.selectTab(AppTab.CLIMBS) }
+                        )
+
+                        AppTab.CLIMBS -> ClimbsScreen(
+                            state = state,
+                            onShowClimbOnMap = { _, estimate ->
+                                if (estimate != null) {
+                                    vm.focusPointOnMap(estimate)
+                                } else {
+                                    vm.selectTab(AppTab.MAP)
+                                }
+                            }
                         )
 
                         AppTab.MAP -> MapScreen(
@@ -276,7 +291,8 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                 vm.selectStation(it)
                                 vm.selectTab(AppTab.HOME)
                             },
-                            onOpenDetails = vm::openStationDetails
+                            onOpenDetails = vm::openStationDetails,
+                            onClearMapTarget = vm::clearMapFocusTarget
                         )
 
                         AppTab.STATIONS -> StationsScreen(

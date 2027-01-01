@@ -8,6 +8,7 @@ import ge.veloair.app.data.AppReleaseInfo
 import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.HourlyPoint
 import ge.veloair.app.data.PieSummary365
+import ge.veloair.app.data.PointAirEstimate
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.StationData
 import ge.veloair.app.data.nowGeorgia
@@ -21,6 +22,7 @@ import java.time.format.DateTimeFormatter
 
 enum class AppTab(val titleKa: String) {
     HOME("მთავარი"),
+    CLIMBS("აღმართები"),
     MAP("რუკა"),
     STATIONS("სადგურები"),
     GUIDE("რჩევები")
@@ -55,6 +57,7 @@ data class AirUiState(
     val selectedStationCode: String? = null,
     val activeTab: AppTab = AppTab.HOME,
     val mapFilterPollutant: PollutantType? = null,
+    val mapFocusTarget: PointAirEstimate? = null,
     val stationDetails: StationDetailsState? = null,
     val updateState: UpdateUiState = UpdateUiState()
 ) {
@@ -162,6 +165,19 @@ class AirViewModel : ViewModel() {
 
     fun setMapFilterPollutant(pollutant: PollutantType?) {
         _uiState.update { it.copy(mapFilterPollutant = pollutant) }
+    }
+
+    fun focusPointOnMap(estimate: PointAirEstimate) {
+        _uiState.update {
+            it.copy(
+                mapFocusTarget = estimate,
+                activeTab = AppTab.MAP
+            )
+        }
+    }
+
+    fun clearMapFocusTarget() {
+        _uiState.update { it.copy(mapFocusTarget = null) }
     }
 
     fun openStationDetails(station: StationData) {
