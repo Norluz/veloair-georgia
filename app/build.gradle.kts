@@ -12,8 +12,8 @@ android {
         applicationId = "ge.veloair.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.1.2"
+        versionCode = 19
+        versionName = "2.1.3"
 
         buildConfigField("String", "GITHUB_OWNER", "\"Norluz\"")
         buildConfigField("String", "GITHUB_REPO", "\"veloair-georgia\"")

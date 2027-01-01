@@ -1,7 +1,9 @@
 package ge.veloair.app.data
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -9,14 +11,13 @@ import androidx.core.content.FileProvider
 import ge.veloair.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.TimeUnit
 
 class AppUpdater {
 
@@ -158,6 +159,40 @@ class AppUpdater {
             }
         }
 
+        // Use official Android PackageInstaller Session API so the APK is staged into the system
+        // before self-update starts (prevents OxygenOS/OnePlus/Android 14+ FileProvider stream failure!)
+        val sessionCommitted = runCatching {
+            val installer = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(context.packageName)
+                setSize(apkFile.length())
+            }
+            val sessionId = installer.createSession(params)
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("ihaeri_update.apk", 0, apkFile.length()).use { out ->
+                    FileInputStream(apkFile).use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        var read: Int
+                        while (input.read(buf).also { read = it } != -1) {
+                            out.write(buf, 0, read)
+                        }
+                        session.fsync(out)
+                    }
+                }
+                val callbackIntent = Intent(context, UpdateInstallReceiver::class.java).apply {
+                    action = "${context.packageName}.ACTION_INSTALL_RESULT"
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val pendingIntent = PendingIntent.getBroadcast(context, sessionId, callbackIntent, flags)
+                session.commit(pendingIntent.intentSender)
+            }
+            true
+        }.getOrDefault(false)
+
+        if (sessionCommitted) return true
+
+        // Fallback to FileProvider ACTION_VIEW if PackageInstaller session fails on any OEM
         val apkUri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
