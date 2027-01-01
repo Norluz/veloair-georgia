@@ -22,37 +22,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Download Noto Sans Georgian fonts
+      - name: Download FiraGO Georgian fonts (SIL OFL)
         run: |
           mkdir -p app/src/main/res/font
-          python3 - << 'EOF'
-          import re, urllib.request
-
-          css_url = "https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;500;600;700"
-          req = urllib.request.Request(css_url, headers={"User-Agent": "curl/8.0"})
-          css = urllib.request.urlopen(req).read().decode("utf-8")
-
-          weight_map = {
-              "400": "noto_sans_georgian_regular.ttf",
-              "500": "noto_sans_georgian_medium.ttf",
-              "600": "noto_sans_georgian_semibold.ttf",
-              "700": "noto_sans_georgian_bold.ttf",
-          }
-
-          blocks = re.findall(r"@font-face\s*\{([^}]+)\}", css)
-          downloaded = set()
-          for block in blocks:
-              w = re.search(r"font-weight:\s*(\d+)", block)
-              u = re.search(r"url\((https://[^)]+\.ttf)\)", block)
-              if w and u and w.group(1) in weight_map:
-                  fname = weight_map[w.group(1)]
-                  out_path = f"app/src/main/res/font/{fname}"
-                  urllib.request.urlretrieve(u.group(1), out_path)
-                  downloaded.add(w.group(1))
-                  print(f"Downloaded {fname} from {u.group(1)}")
-
-          assert len(downloaded) == 4, f"Expected 4 weights, got {downloaded}"
-          EOF
+          BASE="https://raw.githubusercontent.com/bBoxType/FiraGO/master/Fonts/FiraGO_TTF_1001/Roman"
+          curl -fSL "$BASE/FiraGO-Regular.ttf"  -o app/src/main/res/font/firago_regular.ttf
+          curl -fSL "$BASE/FiraGO-Medium.ttf"   -o app/src/main/res/font/firago_medium.ttf
+          curl -fSL "$BASE/FiraGO-SemiBold.ttf" -o app/src/main/res/font/firago_semibold.ttf
+          curl -fSL "$BASE/FiraGO-Bold.ttf"     -o app/src/main/res/font/firago_bold.ttf
           ls -lh app/src/main/res/font/
 
       - name: Prepare Android release signing keystore
@@ -124,5 +101,5 @@ jobs:
           else
             gh release create "$TAG" "$APK" \
               --title "ihaeri $TAG" \
-              --notes "მნიშვნელოვანი ფიქსი $TAG: გასწორდა თბილისისა და სხვა ქალაქების რეალური სადგურების ამოცნობა ('ქ. თბილისი' პრეფიქსი) — ახლა 'ყველაზე დაბინძურებული უბნები ახლა' აჩვენებს რეალურ უბნებს (წერეთელი, ყაზბეგი, ვარკეთილი, გელოვანი, კოსტავა და სხვ.) სრული დეტალებით!"
+              --notes "ახალი დახვეწილი ქართული ფონტი FiraGO ($TAG) — უფრო სუფთა, თანამედროვე და ადვილად წასაკითხი ვიზუალი!"
           fi

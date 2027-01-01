@@ -13,10 +13,10 @@ import androidx.compose.ui.unit.sp
 import ge.veloair.app.R
 
 val NotoSansGeorgian = FontFamily(
-    Font(R.font.noto_sans_georgian_regular, FontWeight.Normal),
-    Font(R.font.noto_sans_georgian_medium, FontWeight.Medium),
-    Font(R.font.noto_sans_georgian_semibold, FontWeight.SemiBold),
-    Font(R.font.noto_sans_georgian_bold, FontWeight.Bold)
+    Font(R.font.firago_regular, FontWeight.Normal),
+    Font(R.font.firago_medium, FontWeight.Medium),
+    Font(R.font.firago_semibold, FontWeight.SemiBold),
+    Font(R.font.firago_bold, FontWeight.Bold)
 )
 
 object VeloColors {
