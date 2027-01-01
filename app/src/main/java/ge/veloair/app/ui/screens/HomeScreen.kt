@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -52,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ge.veloair.app.data.AqiLevel
+import ge.veloair.app.data.CyclingAdvisor
 import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.LiveCrowdSummary
 import ge.veloair.app.data.LiveUserActivity
@@ -475,6 +478,8 @@ private fun AirVisualHeroCard(
                                 .clickable { emojiPop = true }
                         )
                     }
+
+                    HeroHourlyScoresAndGuide(station = station)
                 }
             }
 
@@ -536,6 +541,149 @@ private fun AirVisualHeroCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HeroHourlyScoresAndGuide(station: StationData) {
+    val hourlyScores = remember(station.code, station.lastUpdated, station.cycling.score) {
+        CyclingAdvisor.computeHourlyScores24h(station.pollutants, station.cycling.score)
+    }
+    val scrollState = rememberScrollState()
+    LaunchedEffect(hourlyScores.size, station.code) {
+        scrollState.scrollTo(scrollState.maxValue)
+    }
+
+    fun dotColor(score: Int): Color = when {
+        score >= 80 -> Color(0xFF6EE7B7)
+        score >= 65 -> Color(0xFFBEF264)
+        score >= 45 -> Color(0xFFFDE047)
+        else -> Color(0xFFFCA5A5)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.Black.copy(alpha = 0.18f),
+        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "24 სთ-ის ქულები",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.92f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.14f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF6EE7B7))
+                        )
+                        Text(
+                            text = "✓ სეირნობა: 65+",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+
+            if (hourlyScores.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(scrollState),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    hourlyScores.forEach { item ->
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (item.isNow) Color.White.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.10f),
+                            border = if (item.isNow) BorderStroke(0.9.dp, Color.White.copy(alpha = 0.72f)) else null
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(min = 42.dp)
+                                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = item.hourLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "${item.score}",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor(item.score))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ScoreScaleLegendItem(color = Color(0xFF6EE7B7), label = "80+ იდეალ.")
+                ScoreScaleLegendItem(color = Color(0xFFBEF264), label = "65+ კარგი")
+                ScoreScaleLegendItem(color = Color(0xFFFDE047), label = "45–64 მშვიდი")
+                ScoreScaleLegendItem(color = Color(0xFFFCA5A5), label = "<45 მოერიდ.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScoreScaleLegendItem(color: Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = Color.White.copy(alpha = 0.90f),
+            maxLines = 1
+        )
     }
 }
 

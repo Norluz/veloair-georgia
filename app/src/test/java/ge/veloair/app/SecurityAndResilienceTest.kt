@@ -5,6 +5,7 @@ import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.AqiLevel
 import ge.veloair.app.data.CyclingAdvisor
 import ge.veloair.app.data.EmojiHelper
+import ge.veloair.app.data.HourlyPoint
 import ge.veloair.app.data.LiveCrowdRadar
 import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
@@ -17,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 class SecurityAndResilienceTest {
 
@@ -179,5 +181,33 @@ class SecurityAndResilienceTest {
         assertEquals(AtmosphereMode.BAD_AIR, resolveLiveAtmosphere(sampleWeather(0), AqiLevel.POOR))
         assertEquals(AtmosphereMode.WIND, resolveLiveAtmosphere(sampleWeather(1, wind = 20.0), AqiLevel.GOOD))
         assertEquals(AtmosphereMode.CLEAR_FRESH, resolveLiveAtmosphere(sampleWeather(0, wind = 4.0), AqiLevel.GOOD))
+    }
+
+    @Test
+    fun hourlyScores24hCapsAt24AndMarksRecommended() {
+        assertTrue(CyclingAdvisor.computeHourlyScores24h(emptyMap()).isEmpty())
+
+        val base = LocalDateTime.of(2027, 1, 1, 0, 0)
+        val points = (0 until 30).map { i ->
+            val value = if (i % 2 == 0) 5.0 else 45.0 // alternating clean vs poor
+            HourlyPoint(base.plusHours(i.toLong()), value)
+        }
+        val readings = mapOf(
+            PollutantType.PM25 to PollutantReading(
+                type = PollutantType.PM25,
+                latestValue = 45.0,
+                latestTimestamp = points.last().timestamp,
+                level = AqiLevel.POOR,
+                hourlySeries = points
+            )
+        )
+        val result = CyclingAdvisor.computeHourlyScores24h(readings, currentScoreOverride = 88)
+        assertEquals(24, result.size)
+        assertEquals("ახლა", result.last().hourLabel)
+        assertEquals(88, result.last().score)
+        assertTrue(result.last().isNow)
+        assertTrue(result.last().isRecommended)
+        assertFalse(result.first().isNow)
+        assertTrue(result.all { it.isRecommended == (it.score >= 65) })
     }
 }

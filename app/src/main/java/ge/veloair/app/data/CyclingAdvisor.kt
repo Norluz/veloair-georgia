@@ -1,34 +1,25 @@
 package ge.veloair.app.data
 
+import java.time.LocalDateTime
 import kotlin.math.roundToInt
+
+data class HourlyAirScore(
+    val hourLabel: String,
+    val score: Int,
+    val isNow: Boolean = false,
+    val isRecommended: Boolean = score >= 65
+)
 
 object CyclingAdvisor {
 
-    fun assess(pollutants: Map<PollutantType, PollutantReading>): CyclingAssessment {
-        val activeReadings = pollutants.values.filter { it.latestValue != null }
-        if (activeReadings.isEmpty()) {
-            return CyclingAssessment(
-                score = 0,
-                level = AqiLevel.NO_DATA,
-                verdictKa = "მონაცემები დროებით მიუწვდომელია",
-                summaryKa = "სადგურიდან ბოლო საათის გაზომვა ჯერ არ შემოსულა. სცადეთ სხვა ახლომდებარე სადგური.",
-                intensityAdviceKa = "შეამოწმეთ უახლოესი აქტიური სადგური გასვლამდე.",
-                routeAdviceKa = "აირჩიეთ გამწვანებული ზონა ან სანაპირო.",
-                protectionAdviceKa = "დააკვირდით ვიზუალურ ხილვადობას და ქარს.",
-                bestWindowKa = "ინფორმაცია არ არის",
-                dominantPollutant = null
-            )
-        }
-
-        // Compute normalized penalty per pollutant (0 = spotless, 100 = severe)
+    fun computeScoreForValues(values: Map<PollutantType, Double>): Pair<Int, PollutantType?> {
         var maxPenalty = 0.0
         var weightedSum = 0.0
         var weightTotal = 0.0
         var dominant: PollutantType? = null
 
-        for (reading in activeReadings) {
-            val v = reading.latestValue ?: continue
-            val t = reading.type
+        for ((t, v) in values) {
+            if (!v.isFinite() || v < 0.0 || v > 100_000.0) continue
             val penalty = computePenalty(t, v)
             val weight = when (t) {
                 PollutantType.PM25 -> 1.45
@@ -46,10 +37,67 @@ object CyclingAdvisor {
             }
         }
 
-        val avgPenalty = if (weightTotal > 0) weightedSum / weightTotal else maxPenalty
+        if (weightTotal <= 0.0) return 0 to null
+        val avgPenalty = weightedSum / weightTotal
         // Blend worst pollutant (65%) and overall mix (35%) so one toxic pollutant always warns the cyclist
         val combinedPenalty = (maxPenalty * 0.65 + avgPenalty * 0.35).coerceIn(0.0, 100.0)
         val score = (100.0 - combinedPenalty).roundToInt().coerceIn(5, 100)
+        return score to dominant
+    }
+
+    fun computeHourlyScores24h(
+        pollutants: Map<PollutantType, PollutantReading>,
+        currentScoreOverride: Int? = null
+    ): List<HourlyAirScore> {
+        val byHour = LinkedHashMap<LocalDateTime, MutableMap<PollutantType, Double>>()
+        for ((pType, reading) in pollutants) {
+            for (pt in reading.hourlySeries) {
+                if (!pt.value.isFinite() || pt.value < 0.0 || pt.value > 100_000.0) continue
+                val bucket = pt.timestamp.withMinute(0).withSecond(0).withNano(0)
+                byHour.getOrPut(bucket) { LinkedHashMap() }[pType] = pt.value
+            }
+        }
+        val sortedHours = byHour.entries.sortedBy { it.key }.takeLast(24)
+        if (sortedHours.isEmpty()) return emptyList()
+        return sortedHours.mapIndexed { idx, (dt, vals) ->
+            val isNow = idx == sortedHours.lastIndex
+            val rawScore = computeScoreForValues(vals).first
+            val finalScore = if (isNow && currentScoreOverride != null && currentScoreOverride > 0) {
+                currentScoreOverride
+            } else {
+                rawScore
+            }
+            HourlyAirScore(
+                hourLabel = if (isNow) "ახლა" else String.format("%02d:00", dt.hour),
+                score = finalScore,
+                isNow = isNow,
+                isRecommended = finalScore >= 65
+            )
+        }
+    }
+
+    fun assess(pollutants: Map<PollutantType, PollutantReading>): CyclingAssessment {
+        val activeReadings = pollutants.values.filter { it.latestValue != null }
+        if (activeReadings.isEmpty()) {
+            return CyclingAssessment(
+                score = 0,
+                level = AqiLevel.NO_DATA,
+                verdictKa = "მონაცემები დროებით მიუწვდომელია",
+                summaryKa = "სადგურიდან ბოლო საათის გაზომვა ჯერ არ შემოსულა. სცადეთ სხვა ახლომდებარე სადგური.",
+                intensityAdviceKa = "შეამოწმეთ უახლოესი აქტიური სადგური გასვლამდე.",
+                routeAdviceKa = "აირჩიეთ გამწვანებული ზონა ან სანაპირო.",
+                protectionAdviceKa = "დააკვირდით ვიზუალურ ხილვადობას და ქარს.",
+                bestWindowKa = "ინფორმაცია არ არის",
+                dominantPollutant = null
+            )
+        }
+
+        val latestMap = LinkedHashMap<PollutantType, Double>()
+        for (reading in activeReadings) {
+            val v = reading.latestValue ?: continue
+            latestMap[reading.type] = v
+        }
+        val (score, dominant) = computeScoreForValues(latestMap)
 
         val worstLevel = activeReadings.maxByOrNull { it.level.rank }?.level ?: AqiLevel.NO_DATA
 
