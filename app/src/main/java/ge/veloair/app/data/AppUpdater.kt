@@ -1,0 +1,168 @@
+package ge.veloair.app.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import ge.veloair.app.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.TimeUnit
+
+class AppUpdater {
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    suspend fun checkForUpdate(): AppReleaseInfo? = withContext(Dispatchers.IO) {
+        val url = "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "VeloAirGeorgia/${BuildConfig.VERSION_NAME}")
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@withContext null
+            val body = resp.body?.string() ?: return@withContext null
+            val json = JSONObject(body)
+            val tag = json.optString("tag_name", "").trim()
+            val cleanRemote = tag.removePrefix("v").removePrefix("V")
+            if (cleanRemote.isBlank()) return@withContext null
+
+            if (!isNewerVersion(cleanRemote, BuildConfig.VERSION_NAME)) {
+                return@withContext null
+            }
+
+            val assets = json.optJSONArray("assets") ?: return@withContext null
+            var apkUrl = ""
+            var apkSize = 0L
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name", "")
+                if (name.endsWith(".apk", ignoreCase = true)) {
+                    apkUrl = asset.optString("browser_download_url", "")
+                    apkSize = asset.optLong("size", 0L)
+                    break
+                }
+            }
+            if (apkUrl.isBlank()) return@withContext null
+
+            val publishedRaw = json.optString("published_at", "")
+            val publishedKa = try {
+                OffsetDateTime.parse(publishedRaw)
+                    .atZoneSameInstant(GEORGIA_ZONE)
+                    .format(DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm"))
+            } catch (_: Exception) {
+                ""
+            }
+
+            AppReleaseInfo(
+                tagName = tag,
+                versionName = cleanRemote,
+                title = json.optString("name", "ახალი ვერსია $tag").ifBlank { "ახალი ვერსია $tag" },
+                releaseNotes = json.optString("body", "გაუმჯობესებები და სიახლეები.")
+                    .ifBlank { "გაუმჯობესებები და სიახლეები." },
+                apkDownloadUrl = apkUrl,
+                apkSizeBytes = apkSize,
+                publishedAtKa = publishedKa
+            )
+        }
+    }
+
+    suspend fun downloadApk(
+        context: Context,
+        release: AppReleaseInfo,
+        onProgress: (Float) -> Unit
+    ): File = withContext(Dispatchers.IO) {
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val apkFile = File(updatesDir, "veloair-${release.versionName}.apk")
+        if (apkFile.exists()) apkFile.delete()
+
+        val req = Request.Builder()
+            .url(release.apkDownloadUrl)
+            .header("User-Agent", "VeloAirGeorgia/${BuildConfig.VERSION_NAME}")
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("APK-ის გადმოწერა ვერ მოხერხდა (HTTP ${resp.code})")
+            }
+            val body = resp.body ?: throw IllegalStateException("ცარიელი ფაილი")
+            val total = body.contentLength().takeIf { it > 0 } ?: release.apkSizeBytes
+
+            body.byteStream().use { input ->
+                FileOutputStream(apkFile).use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    var downloaded = 0L
+                    var read: Int
+                    while (input.read(buf).also { read = it } != -1) {
+                        output.write(buf, 0, read)
+                        downloaded += read
+                        if (total > 0) {
+                            onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                        }
+                    }
+                    output.flush()
+                }
+            }
+        }
+        onProgress(1f)
+        apkFile
+    }
+
+    fun installApk(context: Context, apkFile: File): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (!context.packageManager.canRequestPackageInstalls()) {
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(settingsIntent)
+                return false
+            }
+        }
+
+        val apkUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(installIntent)
+        return true
+    }
+
+    companion object {
+        fun isNewerVersion(remote: String, current: String): Boolean {
+            val rParts = remote.split(".").mapNotNull { it.toIntOrNull() }
+            val cParts = current.split(".").mapNotNull { it.toIntOrNull() }
+            val maxLen = maxOf(rParts.size, cParts.size)
+            for (i in 0 until maxLen) {
+                val r = rParts.getOrElse(i) { 0 }
+                val c = cParts.getOrElse(i) { 0 }
+                if (r > c) return true
+                if (r < c) return false
+            }
+            return false
+        }
+    }
+}
