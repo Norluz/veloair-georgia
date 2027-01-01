@@ -1,9 +1,14 @@
 package ge.veloair.app
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,8 +54,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import ge.veloair.app.alerts.VeloNotificationHelper
 import ge.veloair.app.ui.AirViewModel
 import ge.veloair.app.ui.AppTab
+import ge.veloair.app.ui.components.ChangeAlertPopup
 import ge.veloair.app.ui.components.UpdateAvailableDialog
 import ge.veloair.app.ui.screens.ClimbsScreen
 import ge.veloair.app.ui.screens.GuideAndUpdateScreen
@@ -78,6 +85,18 @@ class MainActivity : ComponentActivity() {
 fun VeloAirApp(vm: AirViewModel = viewModel()) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !VeloNotificationHelper.hasNotificationPermission(context)
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     Scaffold(
         containerColor = VeloColors.Background,
@@ -304,6 +323,14 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
 
                         AppTab.GUIDE -> GuideAndUpdateScreen(
                             updateState = state.updateState,
+                            alertSettings = state.alertSettings,
+                            onUpdateAlertSettings = vm::updateAlertSettings,
+                            onRequestNotificationPermission = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            onTestAlertPopup = vm::triggerTestAlertPopup,
                             onCheckUpdate = { vm.checkForAppUpdate(userInitiated = true) },
                             onInstallUpdate = { vm.downloadAndInstallUpdate(context) }
                         )
@@ -331,5 +358,14 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
         updateState = state.updateState,
         onDismiss = vm::dismissUpdateDialog,
         onUpdateClick = { vm.downloadAndInstallUpdate(context) }
+    )
+
+    // Temperature & Air Quality Change Popup (Google Material 3 Alert)
+    ChangeAlertPopup(
+        alert = state.activeAlertPopup,
+        onDismiss = vm::dismissAlertPopup,
+        onDisablePopups = {
+            vm.updateAlertSettings(state.alertSettings.copy(popupsEnabled = false))
+        }
     )
 }

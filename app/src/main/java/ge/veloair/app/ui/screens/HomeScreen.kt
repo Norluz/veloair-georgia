@@ -35,7 +35,9 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terrain
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -68,6 +70,7 @@ import ge.veloair.app.data.GeorgianCyclingClimbs
 import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.data.formatGeorgiaTime
 import ge.veloair.app.ui.ActivityMode
 import ge.veloair.app.ui.AirUiState
@@ -221,6 +224,13 @@ fun HomeScreen(
                     mode = state.activityMode,
                     onOpenDetails = { onOpenDetails(station) }
                 )
+            }
+
+            // Live Weather & Temperature Change Strip
+            state.weather?.let { w ->
+                item {
+                    WeatherStripCard(weather = w)
+                }
             }
 
             // Cleanest station recommendation banner (if another station in city is cleaner)
@@ -654,6 +664,95 @@ private fun CyclingHeroCard(
                     Text(
                         text = "სადგურის სრული სტატისტიკა (30 და 365 დღე)",
                         style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeatherStripCard(weather: WeatherSnapshot) {
+    val delta = weather.tempDeltaNext3h
+    val deltaColor = when {
+        delta <= -2.5 -> Color(0xFF38BDF8)
+        delta >= 2.5 -> Color(0xFFFA504F)
+        else -> VeloColors.TextSecondary
+    }
+    val deltaText = when {
+        delta <= -0.5 -> "↓ ${String.format("%.1f", delta)}°C (3 სთ-ში)"
+        delta >= 0.5 -> "↑ +${String.format("%.1f", delta)}°C (3 სთ-ში)"
+        else -> "სტაბილური (3 სთ)"
+    }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        border = BorderStroke(1.dp, VeloColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Thermostat,
+                    contentDescription = null,
+                    tint = VeloColors.AccentTeal,
+                    modifier = Modifier.size(26.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = "${String.format("%.1f", weather.temperatureC)}°C",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = VeloColors.TextPrimary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = weather.conditionKa,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.TextSecondary
+                        )
+                    }
+                    Text(
+                        text = "იგრძნობა ${String.format("%.1f", weather.feelsLikeC)}°C • ქარი ${weather.windKmh.toInt()} კმ/სთ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VeloColors.TextMuted
+                    )
+                }
+            }
+
+            Column(horizontalAlignment = Alignment.End) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = deltaColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = deltaText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = deltaColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.WaterDrop,
+                        contentDescription = null,
+                        tint = VeloColors.AccentBlue,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "${weather.humidityPct}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VeloColors.TextMuted
                     )
                 }
             }

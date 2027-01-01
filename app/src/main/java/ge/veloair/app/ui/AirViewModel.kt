@@ -1,16 +1,24 @@
 package ge.veloair.app.ui
 
+import android.app.Application
 import android.content.Context
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import ge.veloair.app.alerts.VeloNotificationHelper
 import ge.veloair.app.data.AirGovApi
+import ge.veloair.app.data.AlertPreferences
+import ge.veloair.app.data.AlertSettings
+import ge.veloair.app.data.AlertSeverity
 import ge.veloair.app.data.AppReleaseInfo
 import ge.veloair.app.data.AppUpdater
+import ge.veloair.app.data.ChangeAlert
 import ge.veloair.app.data.HourlyPoint
 import ge.veloair.app.data.PieSummary365
 import ge.veloair.app.data.PointAirEstimate
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.WeatherApi
+import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.data.nowGeorgia
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,7 +73,10 @@ data class AirUiState(
     val mapFilterPollutant: PollutantType? = null,
     val mapFocusTarget: PointAirEstimate? = null,
     val stationDetails: StationDetailsState? = null,
-    val updateState: UpdateUiState = UpdateUiState()
+    val updateState: UpdateUiState = UpdateUiState(),
+    val weather: WeatherSnapshot? = null,
+    val activeAlertPopup: ChangeAlert? = null,
+    val alertSettings: AlertSettings = AlertSettings()
 ) {
     val cities: List<String>
         get() = listOf("ყველა") + stations.map { it.cityKa }.distinct().sortedWith(
@@ -98,15 +109,18 @@ data class AirUiState(
         }
 }
 
-class AirViewModel : ViewModel() {
+class AirViewModel(application: Application) : AndroidViewModel(application) {
 
     private val api = AirGovApi()
     private val updater = AppUpdater()
+    private val alertPrefs = AlertPreferences(application)
 
-    private val _uiState = MutableStateFlow(AirUiState())
+    private val _uiState = MutableStateFlow(AirUiState(alertSettings = alertPrefs.loadSettings()))
     val uiState: StateFlow<AirUiState> = _uiState.asStateFlow()
 
     init {
+        VeloNotificationHelper.ensureChannel(application)
+        VeloNotificationHelper.schedulePeriodicChecks(application)
         loadStations(isManualRefresh = false)
         checkForAppUpdate(userInitiated = false)
     }
@@ -144,6 +158,7 @@ class AirViewModel : ViewModel() {
                         errorKa = if (stations.isEmpty()) "სადგურების მონაცემები ვერ მოიძებნა." else null
                     )
                 }
+                _uiState.value.selectedStation?.let { fetchWeatherAndCheckAlerts(it) }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -170,6 +185,7 @@ class AirViewModel : ViewModel() {
             val bestCode = pool.maxByOrNull { it.cycling.score }?.code
             current.copy(selectedCity = city, selectedStationCode = bestCode)
         }
+        _uiState.value.selectedStation?.let { fetchWeatherAndCheckAlerts(it) }
     }
 
     fun selectStation(station: StationData) {
@@ -179,6 +195,78 @@ class AirViewModel : ViewModel() {
                 selectedStationCode = station.code
             )
         }
+        fetchWeatherAndCheckAlerts(station)
+    }
+
+    private fun fetchWeatherAndCheckAlerts(station: StationData) {
+        viewModelScope.launch {
+            val prevTemp = alertPrefs.getLastTempC()
+            val prevAqi = alertPrefs.getLastAqiRank()
+            val weather = WeatherApi.fetchWeather(station.lat, station.lon)
+            val settings = _uiState.value.alertSettings
+
+            val alerts = if (settings.popupsEnabled) {
+                WeatherApi.detectAlerts(
+                    weather = weather,
+                    prevTempC = prevTemp,
+                    station = station,
+                    prevAqiRank = prevAqi,
+                    tempAlertsEnabled = settings.tempAlertsEnabled,
+                    airAlertsEnabled = settings.airAlertsEnabled
+                )
+            } else {
+                emptyList()
+            }
+
+            val freshAlert = alerts.firstOrNull { !alertPrefs.wasAlertShownRecently(it.id) }
+            if (freshAlert != null) {
+                alertPrefs.markAlertShown(freshAlert.id)
+                VeloNotificationHelper.showSystemNotification(getApplication(), freshAlert)
+            }
+
+            alertPrefs.saveSnapshot(
+                tempC = weather?.temperatureC,
+                aqiRank = station.overallLevel.rank,
+                lat = station.lat,
+                lon = station.lon,
+                stationCode = station.code
+            )
+
+            _uiState.update { current ->
+                current.copy(
+                    weather = weather ?: current.weather,
+                    activeAlertPopup = freshAlert ?: current.activeAlertPopup
+                )
+            }
+        }
+    }
+
+    fun dismissAlertPopup() {
+        _uiState.update { it.copy(activeAlertPopup = null) }
+    }
+
+    fun updateAlertSettings(newSettings: AlertSettings) {
+        alertPrefs.saveSettings(newSettings)
+        _uiState.update {
+            it.copy(
+                alertSettings = newSettings,
+                activeAlertPopup = if (!newSettings.popupsEnabled) null else it.activeAlertPopup
+            )
+        }
+    }
+
+    fun triggerTestAlertPopup() {
+        val w = _uiState.value.weather
+        val tempText = w?.let { "${String.format("%.1f", it.temperatureC)}°C (${it.conditionKa})" } ?: "ცოცხალი მონაცემები აქტიურია"
+        val testAlert = ChangeAlert(
+            id = "test_${System.currentTimeMillis()}",
+            titleKa = "ტემპერატურისა და ჰაერის შეტყობინება აქტიურია",
+            messageKa = "მიმდინარე ამინდი: $tempText. ტემპერატურის მკვეთრი ვარდნის/მატების (±2°C) ან ჰაერის ხარისხის ცვლილებისას ზუსტად ასეთი Popup ამოვარდება.",
+            adviceKa = "ფონურ რეჟიმშიც (საათში ერთხელ, ბატარეის დაზოგვით) მიიღებთ ანდროიდის შეტყობინებას.",
+            severity = AlertSeverity.INFO
+        )
+        VeloNotificationHelper.showSystemNotification(getApplication(), testAlert)
+        _uiState.update { it.copy(activeAlertPopup = testAlert) }
     }
 
     fun setMapFilterPollutant(pollutant: PollutantType?) {

@@ -1,0 +1,85 @@
+package ge.veloair.app.data
+
+import android.content.Context
+
+data class AlertSettings(
+    val popupsEnabled: Boolean = true,
+    val tempAlertsEnabled: Boolean = true,
+    val airAlertsEnabled: Boolean = true
+)
+
+class AlertPreferences(context: Context) {
+
+    private val prefs = context.getSharedPreferences("veloair_alerts_v1", Context.MODE_PRIVATE)
+
+    fun loadSettings(): AlertSettings = AlertSettings(
+        popupsEnabled = prefs.getBoolean(KEY_POPUPS, true),
+        tempAlertsEnabled = prefs.getBoolean(KEY_TEMP, true),
+        airAlertsEnabled = prefs.getBoolean(KEY_AIR, true)
+    )
+
+    fun saveSettings(settings: AlertSettings) {
+        prefs.edit()
+            .putBoolean(KEY_POPUPS, settings.popupsEnabled)
+            .putBoolean(KEY_TEMP, settings.tempAlertsEnabled)
+            .putBoolean(KEY_AIR, settings.airAlertsEnabled)
+            .apply()
+    }
+
+    fun getLastTempC(): Double? {
+        if (!prefs.contains(KEY_LAST_TEMP)) return null
+        return prefs.getFloat(KEY_LAST_TEMP, Float.NaN).toDouble().takeIf { !it.isNaN() }
+    }
+
+    fun getLastAqiRank(): Int? {
+        if (!prefs.contains(KEY_LAST_AQI)) return null
+        return prefs.getInt(KEY_LAST_AQI, -1).takeIf { it >= 0 }
+    }
+
+    fun getLastMonitoredCoords(): Pair<Double, Double> {
+        val lat = prefs.getFloat(KEY_LAST_LAT, 41.7151f).toDouble()
+        val lon = prefs.getFloat(KEY_LAST_LON, 44.7871f).toDouble()
+        return lat to lon
+    }
+
+    fun getLastStationCode(): String? = prefs.getString(KEY_LAST_STATION, null)
+
+    fun saveSnapshot(tempC: Double?, aqiRank: Int?, lat: Double?, lon: Double?, stationCode: String?) {
+        val editor = prefs.edit()
+        if (tempC != null) editor.putFloat(KEY_LAST_TEMP, tempC.toFloat())
+        if (aqiRank != null && aqiRank > 0) editor.putInt(KEY_LAST_AQI, aqiRank)
+        if (lat != null && lon != null) {
+            editor.putFloat(KEY_LAST_LAT, lat.toFloat())
+            editor.putFloat(KEY_LAST_LON, lon.toFloat())
+        }
+        if (!stationCode.isNullOrBlank()) editor.putString(KEY_LAST_STATION, stationCode)
+        editor.apply()
+    }
+
+    fun wasAlertShownRecently(alertId: String): Boolean {
+        val lastId = prefs.getString(KEY_LAST_ALERT_ID, null)
+        val lastTime = prefs.getLong(KEY_LAST_ALERT_TS, 0L)
+        val elapsedMs = System.currentTimeMillis() - lastTime
+        return lastId == alertId && elapsedMs < 3 * 60 * 60 * 1000L // 3 hours dedup per Google UX guidance
+    }
+
+    fun markAlertShown(alertId: String) {
+        prefs.edit()
+            .putString(KEY_LAST_ALERT_ID, alertId)
+            .putLong(KEY_LAST_ALERT_TS, System.currentTimeMillis())
+            .apply()
+    }
+
+    companion object {
+        private const val KEY_POPUPS = "popups_enabled"
+        private const val KEY_TEMP = "temp_alerts_enabled"
+        private const val KEY_AIR = "air_alerts_enabled"
+        private const val KEY_LAST_TEMP = "last_temp_c"
+        private const val KEY_LAST_AQI = "last_aqi_rank"
+        private const val KEY_LAST_LAT = "last_lat"
+        private const val KEY_LAST_LON = "last_lon"
+        private const val KEY_LAST_STATION = "last_station_code"
+        private const val KEY_LAST_ALERT_ID = "last_alert_id"
+        private const val KEY_LAST_ALERT_TS = "last_alert_ts"
+    }
+}
