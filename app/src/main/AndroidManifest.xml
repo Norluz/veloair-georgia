@@ -44,5 +44,18 @@
             android:name=".data.UpdateInstallReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".widget.IhaeriWidgetProvider"
+            android:exported="true"
+            android:label="ihaeri — ჰაერის ხარისხი">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="ge.veloair.app.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_ihaeri_info" />
+        </receiver>
+
     </application>
 </manifest>

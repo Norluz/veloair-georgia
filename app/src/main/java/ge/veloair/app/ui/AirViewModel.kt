@@ -2,6 +2,7 @@ package ge.veloair.app.ui
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ge.veloair.app.alerts.AlertSoundManager
@@ -16,6 +17,7 @@ import ge.veloair.app.data.AppReleaseInfo
 import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.ChangeAlert
 import ge.veloair.app.data.DeviceLocationHelper
+import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.GeorgianCities
 import ge.veloair.app.data.HourlyPoint
 import ge.veloair.app.data.LiveCrowdRadar
@@ -33,6 +35,7 @@ import ge.veloair.app.data.UserProfileStore
 import ge.veloair.app.data.WeatherApi
 import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.data.nowGeorgia
+import ge.veloair.app.widget.IhaeriWidgetProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -304,6 +307,25 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 weather = weather,
                 localActivity = _uiState.value.liveUserActivity
             )
+
+            // Sync Android Home Screen Widget immediately
+            val pm25 = station.pollutants[PollutantType.PM25]?.latestValue
+            val tempPart = weather?.let {
+                "${EmojiHelper.weatherEmoji(it.weatherCode)} ${String.format("%.0f", it.temperatureC)}°C"
+            } ?: ""
+            val pmPart = pm25?.let { "PM2.5: ${String.format("%.1f", it)}" } ?: station.overallLevel.shortKa
+            val timePart = nowGeorgia().format(DateTimeFormatter.ofPattern("HH:mm"))
+            IhaeriWidgetProvider.saveWidgetSnapshot(
+                context = getApplication(),
+                cityKa = station.cityKa,
+                score = station.cycling.score,
+                verdictKa = station.cycling.verdictKa,
+                aqiLabelKa = station.overallLevel.shortKa,
+                aqiColorArgb = station.overallLevel.color.toArgb(),
+                metaKa = listOf(tempPart, pmPart, timePart).filter { it.isNotBlank() }.joinToString(" • "),
+                emoji = EmojiHelper.aqiMoodEmoji(station.overallLevel, _uiState.value.activityMode == ActivityMode.WALKING)
+            )
+            IhaeriWidgetProvider.updateAllWidgets(getApplication())
 
             _uiState.update { current ->
                 current.copy(
