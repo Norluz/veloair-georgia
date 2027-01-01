@@ -67,7 +67,7 @@ fun CyclingScoreGauge(
 
             // Background track
             drawArc(
-                color = Color.White.copy(alpha = 0.09f),
+                color = VeloColors.Border,
                 startAngle = 135f,
                 sweepAngle = 270f,
                 useCenter = false,
@@ -179,7 +179,7 @@ fun TrendLineChart(
             for (g in 0..3) {
                 val y = padY + (chartH / 3f) * g
                 drawLine(
-                    color = Color.White.copy(alpha = 0.07f),
+                    color = VeloColors.Border,
                     start = Offset(0f, y),
                     end = Offset(w, y),
                     strokeWidth = 1.dp.toPx()

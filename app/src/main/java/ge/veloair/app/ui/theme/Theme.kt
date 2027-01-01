@@ -2,7 +2,7 @@ package ge.veloair.app.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -19,22 +19,23 @@ val NotoSansGeorgian = FontFamily(
     Font(R.font.firago_bold, FontWeight.Bold)
 )
 
+// Clean IQAir AirVisual-inspired crisp light palette
 object VeloColors {
-    val Background = Color(0xFF0A101D)
-    val Surface = Color(0xFF111B2E)
-    val SurfaceElevated = Color(0xFF18253E)
-    val Border = Color(0x18FFFFFF)
-    val TextPrimary = Color(0xFFF1F5F9)
-    val TextSecondary = Color(0xFF94A3B8)
+    val Background = Color(0xFFF3F6FA)
+    val Surface = Color(0xFFFFFFFF)
+    val SurfaceElevated = Color(0xFFF0F4F8)
+    val Border = Color(0xFFE2E8F0)
+    val TextPrimary = Color(0xFF0F172A)
+    val TextSecondary = Color(0xFF475569)
     val TextMuted = Color(0xFF64748B)
-    val AccentTeal = Color(0xFF35EEE6)
-    val AccentGreen = Color(0xFF29A884)
-    val AccentBlue = Color(0xFF38BDF8)
+    val AccentTeal = Color(0xFF0D9488)
+    val AccentGreen = Color(0xFF16A34A)
+    val AccentBlue = Color(0xFF0284C7)
 }
 
-private val VeloDarkScheme = darkColorScheme(
+private val VeloLightScheme = lightColorScheme(
     primary = VeloColors.AccentTeal,
-    onPrimary = Color(0xFF042F2E),
+    onPrimary = Color.White,
     secondary = VeloColors.AccentGreen,
     onSecondary = Color.White,
     tertiary = VeloColors.AccentBlue,
@@ -64,17 +65,17 @@ private val VeloTypography = Typography(
         fontFamily = NotoSansGeorgian,
         fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp,
-        lineHeight = 26.sp
+        lineHeight = 25.sp
     ),
     titleMedium = TextStyle(
         fontFamily = NotoSansGeorgian,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
-        lineHeight = 23.sp
+        lineHeight = 22.sp
     ),
     titleSmall = TextStyle(
         fontFamily = NotoSansGeorgian,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
@@ -119,7 +120,7 @@ private val VeloTypography = Typography(
 @Composable
 fun VeloAirTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = VeloDarkScheme,
+        colorScheme = VeloLightScheme,
         typography = VeloTypography,
         content = content
     )
