@@ -12,17 +12,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
@@ -43,6 +47,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -69,6 +76,7 @@ import ge.veloair.app.ui.screens.ClimbsScreen
 import ge.veloair.app.ui.screens.GuideAndUpdateScreen
 import ge.veloair.app.ui.screens.HomeScreen
 import ge.veloair.app.ui.screens.MapScreen
+import ge.veloair.app.ui.screens.ProfileSheet
 import ge.veloair.app.ui.screens.StationDetailSheet
 import ge.veloair.app.ui.screens.StationsScreen
 import ge.veloair.app.ui.theme.VeloAirTheme
@@ -92,6 +100,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showCityPicker by remember { mutableStateOf(false) }
+    var showProfileSheet by remember { mutableStateOf(false) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -105,273 +114,329 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
         }
     }
 
-    Scaffold(
-        containerColor = VeloColors.Background,
-        topBar = {
-            Column {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = VeloColors.Background,
-                        titleContentColor = VeloColors.TextPrimary
-                    ),
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.DirectionsBike,
-                                contentDescription = null,
-                                tint = VeloColors.AccentTeal,
-                                modifier = Modifier.size(26.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "ihaeri",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = VeloColors.TextPrimary
-                                )
-                                Text(
-                                    text = "საქართველოს ჰაერის ხარისხი • air.gov.ge",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = VeloColors.TextMuted
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        Surface(
-                            onClick = { showCityPicker = true },
-                            shape = RoundedCornerShape(50),
-                            color = VeloColors.SurfaceElevated,
-                            border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.45f)),
-                            modifier = Modifier.padding(end = 4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocationOn,
-                                    contentDescription = null,
-                                    tint = VeloColors.AccentTeal,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = state.selectedCity,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = VeloColors.TextPrimary
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "ქალაქის არჩევა",
-                                    tint = VeloColors.AccentTeal,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        if (state.updateState.availableRelease != null) {
-                            IconButton(onClick = { vm.showUpdateDialog() }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SystemUpdate,
-                                    contentDescription = "განახლება",
-                                    tint = VeloColors.AccentTeal
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                vm.loadStations(isManualRefresh = true)
-                                vm.checkForAppUpdate(userInitiated = false)
-                            },
-                            enabled = !state.isRefreshing
-                        ) {
-                            if (state.isRefreshing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = VeloColors.AccentTeal
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "განახლება",
-                                    tint = VeloColors.TextPrimary
-                                )
-                            }
-                        }
-                    }
-                )
+    val navTabs = listOf(
+        AppTab.HOME to Icons.Rounded.Home,
+        AppTab.CLIMBS to Icons.Rounded.Terrain,
+        AppTab.MAP to Icons.Rounded.Map,
+        AppTab.STATIONS to Icons.Rounded.List,
+        AppTab.GUIDE to Icons.Rounded.Info
+    )
 
-                // Persistent Update Banner if new version is available and dialog was dismissed
-                val rel = state.updateState.availableRelease
-                if (rel != null && !state.updateState.showDialog) {
-                    Surface(
-                        onClick = { vm.showUpdateDialog() },
-                        color = VeloColors.AccentTeal.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.4f)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWideScreen = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = VeloColors.Background,
+            topBar = {
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = VeloColors.Background,
+                            titleContentColor = VeloColors.TextPrimary
+                        ),
+                        title = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    imageVector = Icons.Rounded.DirectionsBike,
                                     contentDescription = null,
                                     tint = VeloColors.AccentTeal,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(24.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "ახალი ვერსია v${rel.versionName} მზადაა",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = VeloColors.AccentTeal
+                                Spacer(modifier = Modifier.width(7.dp))
+                                Column {
+                                    Text(
+                                        text = "ihaeri",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = VeloColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "air.gov.ge",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VeloColors.TextMuted
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            Surface(
+                                onClick = { showCityPicker = true },
+                                shape = RoundedCornerShape(50),
+                                color = VeloColors.SurfaceElevated,
+                                border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.45f)),
+                                modifier = Modifier.padding(end = 2.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocationOn,
+                                        contentDescription = null,
+                                        tint = VeloColors.AccentTeal,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = state.selectedCity,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = VeloColors.TextPrimary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "ქალაქის არჩევა",
+                                        tint = VeloColors.AccentTeal,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { showProfileSheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountCircle,
+                                    contentDescription = "პირადი კაბინეტი",
+                                    tint = if (state.userProfile.isSignedIn) VeloColors.AccentTeal else VeloColors.TextSecondary
                                 )
                             }
-                            Text(
-                                text = "განახლება →",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = VeloColors.TextPrimary
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            NavigationBar(
-                containerColor = VeloColors.Surface,
-                tonalElevation = 0.dp
-            ) {
-                val tabs = listOf(
-                    AppTab.HOME to Icons.Rounded.Home,
-                    AppTab.CLIMBS to Icons.Rounded.Terrain,
-                    AppTab.MAP to Icons.Rounded.Map,
-                    AppTab.STATIONS to Icons.Rounded.List,
-                    AppTab.GUIDE to Icons.Rounded.Info
-                )
-                tabs.forEach { (tab, icon) ->
-                    val selected = state.activeTab == tab
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { vm.selectTab(tab) },
-                        icon = { Icon(icon, contentDescription = tab.titleKa) },
-                        label = { Text(tab.titleKa, style = MaterialTheme.typography.labelSmall) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = VeloColors.AccentTeal,
-                            selectedTextColor = VeloColors.AccentTeal,
-                            indicatorColor = VeloColors.AccentTeal.copy(alpha = 0.16f),
-                            unselectedIconColor = VeloColors.TextMuted,
-                            unselectedTextColor = VeloColors.TextMuted
-                        )
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            when {
-                state.isLoading -> {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator(color = VeloColors.AccentTeal)
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "იტვირთება air.gov.ge-ს მონაცემები...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = VeloColors.TextSecondary
-                        )
-                    }
-                }
-
-                state.errorKa != null && state.stations.isEmpty() -> {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = state.errorKa ?: "",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = VeloColors.TextSecondary
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Button(
-                            onClick = { vm.loadStations(isManualRefresh = true) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VeloColors.AccentTeal,
-                                contentColor = VeloColors.Background
-                            )
-                        ) {
-                            Text("ხელახლა ცდა")
-                        }
-                    }
-                }
-
-                else -> {
-                    when (state.activeTab) {
-                        AppTab.HOME -> HomeScreen(
-                            state = state,
-                            onSelectCity = vm::selectCity,
-                            onSelectStation = vm::selectStation,
-                            onSelectMode = vm::setActivityMode,
-                            onOpenDetails = vm::openStationDetails,
-                            onOpenClimbs = { vm.selectTab(AppTab.CLIMBS) }
-                        )
-
-                        AppTab.CLIMBS -> ClimbsScreen(
-                            state = state,
-                            onShowPointOnMap = { estimate ->
-                                if (estimate != null) {
-                                    vm.focusPointOnMap(estimate)
+                            if (state.updateState.availableRelease != null) {
+                                IconButton(onClick = { vm.showUpdateDialog() }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SystemUpdate,
+                                        contentDescription = "განახლება",
+                                        tint = VeloColors.AccentTeal
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    vm.loadStations(isManualRefresh = true)
+                                    vm.checkForAppUpdate(userInitiated = false)
+                                },
+                                enabled = !state.isRefreshing
+                            ) {
+                                if (state.isRefreshing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(19.dp),
+                                        strokeWidth = 2.dp,
+                                        color = VeloColors.AccentTeal
+                                    )
                                 } else {
-                                    vm.selectTab(AppTab.MAP)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "განახლება",
+                                        tint = VeloColors.TextPrimary
+                                    )
                                 }
-                            },
-                            onOpenStationDetails = vm::openStationDetails
-                        )
+                            }
+                        }
+                    )
 
-                        AppTab.MAP -> MapScreen(
-                            state = state,
-                            onFilterPollutant = vm::setMapFilterPollutant,
-                            onSelectStationForHome = {
-                                vm.selectStation(it)
-                                vm.selectTab(AppTab.HOME)
-                            },
-                            onOpenDetails = vm::openStationDetails,
-                            onClearMapTarget = vm::clearMapFocusTarget
-                        )
-
-                        AppTab.STATIONS -> StationsScreen(
-                            state = state,
-                            onOpenDetails = vm::openStationDetails
-                        )
-
-                        AppTab.GUIDE -> GuideAndUpdateScreen(
-                            updateState = state.updateState,
-                            alertSettings = state.alertSettings,
-                            onUpdateAlertSettings = vm::updateAlertSettings,
-                            onRequestNotificationPermission = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    // Persistent Update Banner if new version is available and dialog was dismissed
+                    val rel = state.updateState.availableRelease
+                    if (rel != null && !state.updateState.showDialog) {
+                        Surface(
+                            onClick = { vm.showUpdateDialog() },
+                            color = VeloColors.AccentTeal.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.4f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = VeloColors.AccentTeal,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "ახალი ვერსია v${rel.versionName} მზადაა",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = VeloColors.AccentTeal
+                                    )
                                 }
-                            },
-                            onTestAlertPopup = vm::triggerTestAlertPopup,
-                            onCheckUpdate = { vm.checkForAppUpdate(userInitiated = true) },
-                            onInstallUpdate = { vm.downloadAndInstallUpdate(context) }
-                        )
+                                Text(
+                                    text = "განახლება →",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = VeloColors.TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                if (!isWideScreen) {
+                    NavigationBar(
+                        containerColor = VeloColors.Surface,
+                        tonalElevation = 0.dp
+                    ) {
+                        navTabs.forEach { (tab, icon) ->
+                            val selected = state.activeTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { vm.selectTab(tab) },
+                                icon = { Icon(icon, contentDescription = tab.titleKa) },
+                                label = { Text(tab.titleKa, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = VeloColors.AccentTeal,
+                                    selectedTextColor = VeloColors.AccentTeal,
+                                    indicatorColor = VeloColors.AccentTeal.copy(alpha = 0.16f),
+                                    unselectedIconColor = VeloColors.TextMuted,
+                                    unselectedTextColor = VeloColors.TextMuted
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (isWideScreen) {
+                    NavigationRail(
+                        containerColor = VeloColors.Surface,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        navTabs.forEach { (tab, icon) ->
+                            val selected = state.activeTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { vm.selectTab(tab) },
+                                icon = { Icon(icon, contentDescription = tab.titleKa) },
+                                label = { Text(tab.titleKa, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = VeloColors.AccentTeal,
+                                    selectedTextColor = VeloColors.AccentTeal,
+                                    indicatorColor = VeloColors.AccentTeal.copy(alpha = 0.16f),
+                                    unselectedIconColor = VeloColors.TextMuted,
+                                    unselectedTextColor = VeloColors.TextMuted
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    val contentModifier = if (state.activeTab == AppTab.MAP) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier.widthIn(max = 840.dp).fillMaxSize()
+                    }
+
+                    when {
+                        state.isLoading -> {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                CircularProgressIndicator(color = VeloColors.AccentTeal)
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = "იტვირთება air.gov.ge-ს მონაცემები...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = VeloColors.TextSecondary
+                                )
+                            }
+                        }
+
+                        state.errorKa != null && state.stations.isEmpty() -> {
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = state.errorKa ?: "",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = VeloColors.TextSecondary
+                                )
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Button(
+                                    onClick = { vm.loadStations(isManualRefresh = true) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = VeloColors.AccentTeal,
+                                        contentColor = VeloColors.Background
+                                    )
+                                ) {
+                                    Text("ხელახლა ცდა")
+                                }
+                            }
+                        }
+
+                        else -> {
+                            when (state.activeTab) {
+                                AppTab.HOME -> HomeScreen(
+                                    state = state,
+                                    onSelectCity = vm::selectCity,
+                                    onSelectStation = vm::selectStation,
+                                    onSelectMode = vm::setActivityMode,
+                                    onToggleFavorite = vm::toggleFavoriteStation,
+                                    onOpenDetails = vm::openStationDetails,
+                                    onOpenClimbs = { vm.selectTab(AppTab.CLIMBS) },
+                                    modifier = contentModifier
+                                )
+
+                                AppTab.CLIMBS -> ClimbsScreen(
+                                    state = state,
+                                    onShowPointOnMap = { estimate ->
+                                        if (estimate != null) {
+                                            vm.focusPointOnMap(estimate)
+                                        } else {
+                                            vm.selectTab(AppTab.MAP)
+                                        }
+                                    },
+                                    onOpenStationDetails = vm::openStationDetails,
+                                    modifier = contentModifier
+                                )
+
+                                AppTab.MAP -> MapScreen(
+                                    state = state,
+                                    onFilterPollutant = vm::setMapFilterPollutant,
+                                    onSelectStationForHome = {
+                                        vm.selectStation(it)
+                                        vm.selectTab(AppTab.HOME)
+                                    },
+                                    onOpenDetails = vm::openStationDetails,
+                                    onClearMapTarget = vm::clearMapFocusTarget,
+                                    modifier = contentModifier
+                                )
+
+                                AppTab.STATIONS -> StationsScreen(
+                                    state = state,
+                                    onOpenDetails = vm::openStationDetails,
+                                    modifier = contentModifier
+                                )
+
+                                AppTab.GUIDE -> GuideAndUpdateScreen(
+                                    updateState = state.updateState,
+                                    alertSettings = state.alertSettings,
+                                    onUpdateAlertSettings = vm::updateAlertSettings,
+                                    onRequestNotificationPermission = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    },
+                                    onTestAlertPopup = vm::triggerTestAlertPopup,
+                                    onCheckUpdate = { vm.checkForAppUpdate(userInitiated = true) },
+                                    onInstallUpdate = { vm.downloadAndInstallUpdate(context) },
+                                    modifier = contentModifier
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -414,6 +479,22 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
             stations = state.stations,
             onSelectCity = vm::selectCity,
             onDismiss = { showCityPicker = false }
+        )
+    }
+
+    // Personal Cabinet / Profile Sheet
+    if (showProfileSheet) {
+        ProfileSheet(
+            state = state,
+            onSignIn = vm::signIn,
+            onSignOut = vm::signOut,
+            onUpdatePrefs = vm::updateProfilePreferences,
+            onLogActivity = vm::logCurrentActivity,
+            onSelectStation = {
+                vm.selectStation(it)
+                vm.selectTab(AppTab.HOME)
+            },
+            onDismiss = { showProfileSheet = false }
         )
     }
 }

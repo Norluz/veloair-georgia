@@ -17,7 +17,11 @@ import ge.veloair.app.data.HourlyPoint
 import ge.veloair.app.data.PieSummary365
 import ge.veloair.app.data.PointAirEstimate
 import ge.veloair.app.data.PollutantType
+import ge.veloair.app.data.PreferredActivity
+import ge.veloair.app.data.SensitivityProfile
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.UserProfile
+import ge.veloair.app.data.UserProfileStore
 import ge.veloair.app.data.WeatherApi
 import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.data.nowGeorgia
@@ -77,7 +81,8 @@ data class AirUiState(
     val updateState: UpdateUiState = UpdateUiState(),
     val weather: WeatherSnapshot? = null,
     val activeAlertPopup: ChangeAlert? = null,
-    val alertSettings: AlertSettings = AlertSettings()
+    val alertSettings: AlertSettings = AlertSettings(),
+    val userProfile: UserProfile = UserProfile()
 ) {
     val cities: List<String>
         get() {
@@ -126,11 +131,13 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     private val api = AirGovApi()
     private val updater = AppUpdater()
     private val alertPrefs = AlertPreferences(application)
+    private val profileStore = UserProfileStore(application)
 
     private val _uiState = MutableStateFlow(
         AirUiState(
             selectedCity = alertPrefs.getSelectedCity(),
-            alertSettings = alertPrefs.loadSettings()
+            alertSettings = alertPrefs.loadSettings(),
+            userProfile = profileStore.load()
         )
     )
     val uiState: StateFlow<AirUiState> = _uiState.asStateFlow()
@@ -286,6 +293,44 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         )
         VeloNotificationHelper.showSystemNotification(getApplication(), testAlert)
         _uiState.update { it.copy(activeAlertPopup = testAlert) }
+    }
+
+    fun signIn(name: String, email: String) {
+        val updated = profileStore.signIn(name, email)
+        _uiState.update { it.copy(userProfile = updated) }
+    }
+
+    fun signOut() {
+        val updated = profileStore.signOut()
+        _uiState.update { it.copy(userProfile = updated) }
+    }
+
+    fun updateProfilePreferences(sensitivity: SensitivityProfile, activity: PreferredActivity) {
+        val updated = profileStore.updatePreferences(sensitivity, activity)
+        val newMode = when (activity) {
+            PreferredActivity.WALKING -> ActivityMode.WALKING
+            PreferredActivity.CYCLING -> ActivityMode.CYCLING
+            PreferredActivity.BOTH -> _uiState.value.activityMode
+        }
+        _uiState.update { it.copy(userProfile = updated, activityMode = newMode) }
+    }
+
+    fun toggleFavoriteStation(code: String) {
+        if (code == "EST") return
+        val updated = profileStore.toggleFavoriteStation(code)
+        _uiState.update { it.copy(userProfile = updated) }
+    }
+
+    fun logCurrentActivity(typeKa: String) {
+        val st = _uiState.value.selectedStation
+        val score = if (typeKa.contains("სეირნობა")) st?.walking?.score ?: 0 else st?.cycling?.score ?: 0
+        val updated = profileStore.addActivityLog(
+            typeKa = typeKa,
+            cityKa = _uiState.value.selectedCity,
+            score = score,
+            tempC = _uiState.value.weather?.temperatureC
+        )
+        _uiState.update { it.copy(userProfile = updated) }
     }
 
     fun setMapFilterPollutant(pollutant: PollutantType?) {

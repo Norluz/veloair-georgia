@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Warning
@@ -46,6 +49,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -69,6 +73,7 @@ import ge.veloair.app.data.AirInterpolator
 import ge.veloair.app.data.GeorgianCyclingClimbs
 import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
+import ge.veloair.app.data.SensitivityProfile
 import ge.veloair.app.data.StationData
 import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.data.formatGeorgiaTime
@@ -84,6 +89,7 @@ fun HomeScreen(
     onSelectCity: (String) -> Unit,
     onSelectStation: (StationData) -> Unit,
     onSelectMode: (ActivityMode) -> Unit,
+    onToggleFavorite: (String) -> Unit,
     onOpenDetails: (StationData) -> Unit,
     onOpenClimbs: () -> Unit,
     modifier: Modifier = Modifier
@@ -98,11 +104,14 @@ fun HomeScreen(
         )
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val pollutantColumns = if (maxWidth >= 600.dp) 3 else 2
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         // City Chips
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -222,6 +231,9 @@ fun HomeScreen(
                 CyclingHeroCard(
                     station = station,
                     mode = state.activityMode,
+                    isFavorite = station.code in state.userProfile.favoriteStationCodes,
+                    isSensitiveProfile = state.userProfile.sensitivity == SensitivityProfile.SENSITIVE,
+                    onToggleFavorite = { onToggleFavorite(station.code) },
                     onOpenDetails = { onOpenDetails(station) }
                 )
             }
@@ -377,16 +389,16 @@ fun HomeScreen(
                 }
             }
 
-            // Pollutants Grid (2 columns)
+            // Pollutants Grid (2 columns on phone, 3 columns on tablet)
             val orderedTypes = PollutantType.entries.filter { station.pollutants.containsKey(it) }
                 .ifEmpty { PollutantType.entries }
-            val rows = orderedTypes.chunked(2)
-            items(rows) { pair ->
+            val rows = orderedTypes.chunked(pollutantColumns)
+            items(rows) { chunk ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    pair.forEach { pType ->
+                    chunk.forEach { pType ->
                         val reading = station.pollutants[pType]
                         PollutantMetricCard(
                             type = pType,
@@ -398,7 +410,7 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    if (pair.size == 1) {
+                    repeat(pollutantColumns - chunk.size) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
                 }
@@ -487,6 +499,7 @@ fun HomeScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -494,6 +507,9 @@ fun HomeScreen(
 private fun CyclingHeroCard(
     station: StationData,
     mode: ActivityMode,
+    isFavorite: Boolean,
+    isSensitiveProfile: Boolean,
+    onToggleFavorite: () -> Unit,
     onOpenDetails: () -> Unit
 ) {
     val accent = station.overallLevel.color
@@ -556,7 +572,23 @@ private fun CyclingHeroCard(
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    if (station.code != "EST") {
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                contentDescription = "რჩეულებში დამატება",
+                                tint = if (isFavorite) Color(0xFFF0E641) else VeloColors.TextMuted,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(4.dp))
 
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -611,6 +643,14 @@ private fun CyclingHeroCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = VeloColors.TextSecondary
                         )
+                        if (isSensitiveProfile) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "მგრძნობიარე პროფილი: ${station.overallLevel.sensitiveAdviceKa}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFF0E641)
+                            )
+                        }
                     }
                 }
 
