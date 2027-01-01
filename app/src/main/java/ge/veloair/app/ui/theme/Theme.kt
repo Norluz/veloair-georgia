@@ -19,17 +19,17 @@ val NotoSansGeorgian = FontFamily(
     Font(R.font.firago_bold, FontWeight.Bold)
 )
 
-// Clean IQAir AirVisual-inspired crisp light palette
+// Luxury AirVisual / Apple-inspired crisp light palette
 object VeloColors {
-    val Background = Color(0xFFF3F6FA)
+    val Background = Color(0xFFF4F7FB)
     val Surface = Color(0xFFFFFFFF)
-    val SurfaceElevated = Color(0xFFF0F4F8)
-    val Border = Color(0xFFE2E8F0)
-    val TextPrimary = Color(0xFF0F172A)
+    val SurfaceElevated = Color(0xFFF1F5F9)
+    val Border = Color(0xFFE5ECF4)
+    val TextPrimary = Color(0xFF0B1324)
     val TextSecondary = Color(0xFF475569)
-    val TextMuted = Color(0xFF64748B)
+    val TextMuted = Color(0xFF7B8AA0)
     val AccentTeal = Color(0xFF0D9488)
-    val AccentGreen = Color(0xFF16A34A)
+    val AccentGreen = Color(0xFF10B981)
     val AccentBlue = Color(0xFF0284C7)
 }
 
@@ -52,14 +52,16 @@ private val VeloTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = NotoSansGeorgian,
         fontWeight = FontWeight.Normal,
-        fontSize = 32.sp,
-        lineHeight = 40.sp
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.5).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = NotoSansGeorgian,
         fontWeight = FontWeight.Normal,
         fontSize = 22.sp,
-        lineHeight = 30.sp
+        lineHeight = 29.sp,
+        letterSpacing = (-0.2).sp
     ),
     headlineSmall = TextStyle(
         fontFamily = NotoSansGeorgian,

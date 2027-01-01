@@ -41,6 +41,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -156,7 +158,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                 Column {
                     TopAppBar(
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = VeloColors.Background,
+                            containerColor = VeloColors.Surface,
                             titleContentColor = VeloColors.TextPrimary
                         ),
                         title = {
@@ -165,10 +167,11 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     painter = painterResource(id = R.drawable.ic_launcher_veloair),
                                     contentDescription = "ihaeri",
                                     modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(RoundedCornerShape(9.dp))
+                                        .size(34.dp)
+                                        .shadow(4.dp, RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Text(
                                     text = "ihaeri",
                                     style = MaterialTheme.typography.titleLarge,
@@ -182,7 +185,8 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                 onClick = { showCityPicker = true },
                                 shape = RoundedCornerShape(50),
                                 color = VeloColors.SurfaceElevated,
-                                border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.28f)),
+                                shadowElevation = 1.dp,
                                 modifier = Modifier.padding(end = 2.dp)
                             ) {
                                 Row(
@@ -251,6 +255,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                             }
                         }
                     )
+                    HorizontalDivider(color = VeloColors.Border.copy(alpha = 0.75f), thickness = 1.dp)
 
                     // Persistent Update Banner if new version is available and dialog was dismissed
                     val rel = state.updateState.availableRelease
@@ -295,25 +300,28 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
             },
             bottomBar = {
                 if (!isWideScreen) {
-                    NavigationBar(
-                        containerColor = VeloColors.Surface,
-                        tonalElevation = 0.dp
-                    ) {
-                        navTabs.forEach { (tab, icon) ->
-                            val selected = state.activeTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { vm.selectTab(tab) },
-                                icon = { Icon(icon, contentDescription = tab.titleKa) },
-                                label = { Text(tab.titleKa, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = VeloColors.AccentTeal,
-                                    selectedTextColor = VeloColors.AccentTeal,
-                                    indicatorColor = VeloColors.AccentTeal.copy(alpha = 0.16f),
-                                    unselectedIconColor = VeloColors.TextMuted,
-                                    unselectedTextColor = VeloColors.TextMuted
+                    Column {
+                        HorizontalDivider(color = VeloColors.Border.copy(alpha = 0.8f), thickness = 1.dp)
+                        NavigationBar(
+                            containerColor = VeloColors.Surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            navTabs.forEach { (tab, icon) ->
+                                val selected = state.activeTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { vm.selectTab(tab) },
+                                    icon = { Icon(icon, contentDescription = tab.titleKa) },
+                                    label = { Text(tab.titleKa, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = VeloColors.AccentTeal,
+                                        selectedTextColor = VeloColors.AccentTeal,
+                                        indicatorColor = VeloColors.AccentTeal.copy(alpha = 0.13f),
+                                        unselectedIconColor = VeloColors.TextMuted,
+                                        unselectedTextColor = VeloColors.TextMuted
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }

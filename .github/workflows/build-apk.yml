@@ -101,5 +101,5 @@ jobs:
           else
             gh release create "$TAG" "$APK" \
               --title "ihaeri $TAG" \
-              --notes "ihaeri $TAG: ორიგინალური ihaeri ლოგო (ქარის ნაკადისა და ფოთლის სიმბოლო), გასუფთავებული სათაური (air.gov.ge წაშლილია ინტერფეისიდან), FiraGO Regular ფონტი და ცოცხალი წამობრივი განახლება!"
+              --notes "ihaeri $TAG: პრემიალური დიზაინი — ლუმინესცენტური გრადიენტული ბარათები, მინის ეფექტი (Glassmorphism), პულსირებადი LIVE ინდიკატორი, ორიგინალური ihaeri ლოგო და FiraGO Regular ფონტი!"
           fi

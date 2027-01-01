@@ -1,10 +1,17 @@
 package ge.veloair.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -51,8 +58,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,12 +82,21 @@ import ge.veloair.app.ui.AirUiState
 import ge.veloair.app.ui.theme.VeloColors
 
 private fun airVisualBannerColor(level: AqiLevel): Color = when (level) {
-    AqiLevel.GOOD -> Color(0xFF4CAF50)
-    AqiLevel.FAIR -> Color(0xFF8BC34A)
-    AqiLevel.MODERATE -> Color(0xFFF5B700)
+    AqiLevel.GOOD -> Color(0xFF10B981)
+    AqiLevel.FAIR -> Color(0xFF65A30D)
+    AqiLevel.MODERATE -> Color(0xFFF59E0B)
     AqiLevel.POOR -> Color(0xFFF97316)
     AqiLevel.VERY_POOR -> Color(0xFFDC2626)
     AqiLevel.NO_DATA -> Color(0xFF64748B)
+}
+
+private fun premiumHeroGradient(level: AqiLevel): Brush = when (level) {
+    AqiLevel.GOOD -> Brush.linearGradient(listOf(Color(0xFF047857), Color(0xFF0D9488), Color(0xFF10B981)))
+    AqiLevel.FAIR -> Brush.linearGradient(listOf(Color(0xFF15803D), Color(0xFF4D7C0F), Color(0xFF65A30D)))
+    AqiLevel.MODERATE -> Brush.linearGradient(listOf(Color(0xFFB45309), Color(0xFFD97706), Color(0xFFF59E0B)))
+    AqiLevel.POOR -> Brush.linearGradient(listOf(Color(0xFFC2410C), Color(0xFFEA580C), Color(0xFFF97316)))
+    AqiLevel.VERY_POOR -> Brush.linearGradient(listOf(Color(0xFF991B1B), Color(0xFFDC2626), Color(0xFFEF4444)))
+    AqiLevel.NO_DATA -> Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF475569), Color(0xFF64748B)))
 }
 
 @Composable
@@ -237,7 +256,7 @@ private fun AirVisualHeroCard(
     onToggleFavorite: () -> Unit,
     onOpenDetails: () -> Unit
 ) {
-    val bannerColor = airVisualBannerColor(station.overallLevel)
+    val heroBrush = premiumHeroGradient(station.overallLevel)
     val score = station.cycling.score
     val pm25 = station.pollutants[PollutantType.PM25]?.latestValue
     val mainPollutantText = if (pm25 != null) {
@@ -255,46 +274,109 @@ private fun AirVisualHeroCard(
         finishedListener = { emojiPop = false },
         label = "av_emoji"
     )
+    val livePulse = rememberInfiniteTransition(label = "live_pulse")
+    val pulseAlpha by livePulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse_alpha"
+    )
 
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, VeloColors.Border),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+        border = BorderStroke(1.dp, VeloColors.Border.copy(alpha = 0.9f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // TOP COLORED BANNER (Iconic IQAir AirVisual header!)
+            // PREMIUM LUMINOUS GRADIENT HERO BANNER
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(bannerColor)
-                    .padding(18.dp)
+                    .background(heroBrush)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.10f),
+                        radius = size.minDimension * 0.65f,
+                        center = Offset(size.width * 0.92f, size.height * 0.12f)
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.06f),
+                        radius = size.minDimension * 0.48f,
+                        center = Offset(size.width * 0.10f, size.height * 0.95f)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.LocationOn,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = station.displayName(),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.16f),
+                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier.weight(1f, fill = false)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = station.displayName(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.Black.copy(alpha = 0.20f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .alpha(pulseAlpha)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFA7F3D0))
+                                )
+                                Text(
+                                    text = if (liveClockKa.isNotBlank()) "LIVE $liveClockKa" else station.lastUpdated.formatGeorgiaTime(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
                         if (station.code != "EST" && station.code != "GPS") {
                             IconButton(
                                 onClick = onToggleFavorite,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
@@ -310,19 +392,19 @@ private fun AirVisualHeroCard(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Big Score Box (just like AirVisual's AQI badge!)
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.Black.copy(alpha = 0.16f)
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f))
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
                                     text = if (score > 0) "$score" else "--",
                                     style = MaterialTheme.typography.displaySmall.copy(
-                                        fontSize = 36.sp,
+                                        fontSize = 40.sp,
                                         fontWeight = FontWeight.Bold
                                     ),
                                     color = Color.White
@@ -330,12 +412,12 @@ private fun AirVisualHeroCard(
                                 Text(
                                     text = "ჰაერის ქულა",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.9f)
+                                    color = Color.White.copy(alpha = 0.92f)
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(16.dp))
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -343,16 +425,17 @@ private fun AirVisualHeroCard(
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = Color.White
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = mainPollutantText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.92f)
                             )
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = if (liveClockKa.isNotBlank()) "● LIVE $liveClockKa (თბილისი)" else station.lastUpdated.formatGeorgiaTime(),
+                                text = "თბილისის დრო (UTC+4)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.92f)
+                                color = Color.White.copy(alpha = 0.78f)
                             )
                         }
 
@@ -367,12 +450,12 @@ private fun AirVisualHeroCard(
                 }
             }
 
-            // BOTTOM WHITE WEATHER BAR (Iconic AirVisual 3-metric strip!)
+            // PREMIUM WEATHER & ANALYTICS FOOTER STRIP
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(VeloColors.Surface)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -400,22 +483,28 @@ private fun AirVisualHeroCard(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.clickable(onClick = onOpenDetails),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    onClick = onOpenDetails,
+                    shape = RoundedCornerShape(50),
+                    color = VeloColors.AccentTeal.copy(alpha = 0.10f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Analytics,
-                        contentDescription = null,
-                        tint = VeloColors.AccentTeal,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "გრაფიკი",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = VeloColors.AccentTeal
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Analytics,
+                            contentDescription = null,
+                            tint = VeloColors.AccentTeal,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "გრაფიკი",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = VeloColors.AccentTeal
+                        )
+                    }
                 }
             }
         }
@@ -443,13 +532,19 @@ private fun AirVisualRecommendationsCard(
     val windowStatus = if (score >= 65) "გააღეთ 🪟" else "დახურეთ 🪟"
     val maskStatus = if (score >= 55) "არ სჭირდება" else "FFP2 ნიღაბი"
 
+    val bikeTint = if (score >= 65) Color(0xFF10B981) else if (score >= 45) Color(0xFFF59E0B) else Color(0xFFEF4444)
+    val walkTint = if (station.walking.score >= 65) Color(0xFF0EA5E9) else if (station.walking.score >= 48) Color(0xFFF59E0B) else Color(0xFFEF4444)
+    val winTint = if (score >= 65) Color(0xFF0D9488) else Color(0xFFF97316)
+    val maskTint = if (score >= 55) Color(0xFF10B981) else Color(0xFFEF4444)
+
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         border = BorderStroke(1.dp, VeloColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -460,33 +555,40 @@ private fun AirVisualRecommendationsCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = VeloColors.TextPrimary
                 )
-                Text(
-                    text = "აღმართები →",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = VeloColors.AccentTeal,
-                    modifier = Modifier.clickable(onClick = onOpenClimbs)
-                )
+                Surface(
+                    onClick = onOpenClimbs,
+                    shape = RoundedCornerShape(50),
+                    color = VeloColors.AccentTeal.copy(alpha = 0.10f)
+                ) {
+                    Text(
+                        text = "აღმართები →",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VeloColors.AccentTeal,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                RecMiniTile("🚲", "ველო-გასვლა", bikeStatus, Modifier.weight(1f))
-                RecMiniTile("🚶", "ფეხით სეირნობა", walkStatus, Modifier.weight(1f))
+                RecMiniTile("🚲", "ველო-გასვლა", bikeStatus, bikeTint, Modifier.weight(1f))
+                RecMiniTile("🚶", "ფეხით სეირნობა", walkStatus, walkTint, Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                RecMiniTile("🪟", "განიავება", windowStatus, Modifier.weight(1f))
-                RecMiniTile("😷", "ნიღაბი", maskStatus, Modifier.weight(1f))
+                RecMiniTile("🪟", "განიავება", windowStatus, winTint, Modifier.weight(1f))
+                RecMiniTile("😷", "ნიღაბი", maskStatus, maskTint, Modifier.weight(1f))
             }
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = VeloColors.SurfaceElevated,
+                shape = RoundedCornerShape(14.dp),
+                color = VeloColors.AccentTeal.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.18f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = "🕒 საუკეთესო დრო: ${station.cycling.bestWindowKa}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = VeloColors.TextSecondary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    color = VeloColors.TextPrimary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                 )
             }
         }
@@ -494,18 +596,33 @@ private fun AirVisualRecommendationsCard(
 }
 
 @Composable
-private fun RecMiniTile(emoji: String, title: String, value: String, modifier: Modifier = Modifier) {
+private fun RecMiniTile(
+    emoji: String,
+    title: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = VeloColors.SurfaceElevated,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.22f)),
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = emoji, style = MaterialTheme.typography.headlineSmall)
-            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text = emoji, style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(modifier = Modifier.width(9.dp))
             Column {
                 Text(text = title, style = MaterialTheme.typography.labelSmall, color = VeloColors.TextMuted)
                 Text(text = value, style = MaterialTheme.typography.labelLarge, color = VeloColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -522,12 +639,13 @@ private fun AirVisualForecastCard(
     onToggle5Day: () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         border = BorderStroke(1.dp, VeloColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -606,12 +724,13 @@ private fun AirVisualCrowdCard(
     onSelectActivity: (LiveUserActivity) -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         border = BorderStroke(1.dp, VeloColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 text = "${crowd.level.emoji} ${crowd.descriptionKa}",
                 style = MaterialTheme.typography.labelMedium,
@@ -655,15 +774,26 @@ private fun PollutantTile(
     val progress = if (value != null) (value / type.scaleMax).toFloat().coerceIn(0.04f, 1f) else 0f
 
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         border = BorderStroke(1.dp, if (isExpanded) c else VeloColors.Border),
         modifier = modifier.clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(type.symbol, style = MaterialTheme.typography.titleSmall, color = VeloColors.TextPrimary)
-                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(c))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = c.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = level.shortKa,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.Bottom) {
@@ -701,12 +831,13 @@ private fun AirVisualHotspotsCard(
     onStationClick: (StationData) -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         border = BorderStroke(1.dp, VeloColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Warning, contentDescription = null, tint = Color(0xFFF97316), modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
