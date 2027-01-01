@@ -72,6 +72,11 @@ import ge.veloair.app.ui.theme.VeloColors
 import java.net.URLEncoder
 import java.time.format.DateTimeFormatter
 
+private enum class GuideSection(val labelKa: String) {
+    SETTINGS("⚙️ პარამეტრები"),
+    REFERENCE("📖 ცნობარი")
+}
+
 @Composable
 fun GuideAndUpdateScreen(
     updateState: UpdateUiState,
@@ -87,12 +92,50 @@ fun GuideAndUpdateScreen(
 ) {
     val context = LocalContext.current
     val hasNotifPerm = VeloNotificationHelper.hasNotificationPermission(context)
+    var activeSection by remember { mutableStateOf(GuideSection.SETTINGS) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Clean 2-Tab Switcher: Settings vs Encyclopedia
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = VeloColors.Surface,
+                border = BorderStroke(1.dp, VeloColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    GuideSection.entries.forEach { sec ->
+                        val sel = activeSection == sec
+                        Surface(
+                            onClick = { activeSection = sec },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (sel) VeloColors.AccentTeal.copy(alpha = 0.2f) else androidx.compose.ui.graphics.Color.Transparent,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = sec.labelKa,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (sel) VeloColors.AccentTeal else VeloColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeSection == GuideSection.SETTINGS) {
         // Auto-Update Card
         item {
             Card(
@@ -315,6 +358,45 @@ fun GuideAndUpdateScreen(
             AntigravityBugReportCard(selectedCity = selectedCity)
         }
 
+        // Google Play Privacy & Data Transparency Card
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+                border = BorderStroke(1.dp, VeloColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.PrivacyTip,
+                            contentDescription = null,
+                            tint = VeloColors.AccentTeal,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "კონფიდენციალურობა და წყაროები",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = VeloColors.TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "აპლიკაცია სრულად იცავს Google Android-ის კონფიდენციალურობის წესებს: არ აგროვებს პერსონალურ მონაცემებს, არ შეიცავს რეკლამას და იყენებს ბატარეის დამზოგავ WorkManager სისტემას.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VeloColors.TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "წყაროები: air.gov.ge, Open-Meteo, Google Maps / OpenStreetMap • თბილისის დრო (UTC+4).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VeloColors.TextMuted
+                    )
+                }
+            }
+        }
+        } else {
         // Official AQI Levels Section
         item {
             Text(
@@ -423,44 +505,6 @@ fun GuideAndUpdateScreen(
                 }
             }
         }
-
-        // Google Play Privacy & Data Transparency Card
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
-                border = BorderStroke(1.dp, VeloColors.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.PrivacyTip,
-                            contentDescription = null,
-                            tint = VeloColors.AccentTeal,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "კონფიდენციალურობა და წყაროები",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = VeloColors.TextPrimary
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "აპლიკაცია სრულად იცავს Google Android-ის კონფიდენციალურობის წესებს: არ აგროვებს და არ გადასცემს პერსონალურ მონაცემებს, არ შეიცავს რეკლამას და ფონური შემოწმებისთვის იყენებს ბატარეის დამზოგავ WorkManager სისტემას.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VeloColors.TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "წყაროები: air.gov.ge (გარემოს ეროვნული სააგენტო), Open-Meteo (ამინდი), Google Maps / OpenStreetMap • დროის სარტყელი: საქართველო (UTC+4).",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VeloColors.TextMuted
-                    )
-                }
-            }
         }
     }
 }
