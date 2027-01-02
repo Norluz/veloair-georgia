@@ -7,6 +7,7 @@ data class AlertSettings(
     val popupsEnabled: Boolean = true,
     val tempAlertsEnabled: Boolean = true,
     val airAlertsEnabled: Boolean = true,
+    val backgroundMonitorEnabled: Boolean = true,
     val soundPreset: AlertSoundPreset = AlertSoundPreset.CRYSTAL_DROP
 )
 
@@ -18,6 +19,7 @@ class AlertPreferences(context: Context) {
         popupsEnabled = prefs.getBoolean(KEY_POPUPS, true),
         tempAlertsEnabled = prefs.getBoolean(KEY_TEMP, true),
         airAlertsEnabled = prefs.getBoolean(KEY_AIR, true),
+        backgroundMonitorEnabled = prefs.getBoolean(KEY_BG_MONITOR, true),
         soundPreset = AlertSoundPreset.fromId(prefs.getString(KEY_SOUND, AlertSoundPreset.CRYSTAL_DROP.id))
     )
 
@@ -26,6 +28,7 @@ class AlertPreferences(context: Context) {
             .putBoolean(KEY_POPUPS, settings.popupsEnabled)
             .putBoolean(KEY_TEMP, settings.tempAlertsEnabled)
             .putBoolean(KEY_AIR, settings.airAlertsEnabled)
+            .putBoolean(KEY_BG_MONITOR, settings.backgroundMonitorEnabled)
             .putString(KEY_SOUND, settings.soundPreset.id)
             .apply()
     }
@@ -38,6 +41,16 @@ class AlertPreferences(context: Context) {
     fun getLastAqiRank(): Int? {
         if (!prefs.contains(KEY_LAST_AQI)) return null
         return prefs.getInt(KEY_LAST_AQI, -1).takeIf { it >= 0 }
+    }
+
+    fun getLastAirScore(): Int? {
+        if (!prefs.contains(KEY_LAST_SCORE)) return null
+        return prefs.getInt(KEY_LAST_SCORE, -1).takeIf { it > 0 }
+    }
+
+    fun getLastPm25(): Double? {
+        if (!prefs.contains(KEY_LAST_PM25)) return null
+        return prefs.getFloat(KEY_LAST_PM25, Float.NaN).toDouble().takeIf { it.isFinite() }
     }
 
     fun getLastMonitoredCoords(): Pair<Double, Double> {
@@ -54,10 +67,20 @@ class AlertPreferences(context: Context) {
         prefs.edit().putString(KEY_SELECTED_CITY, cityKa).apply()
     }
 
-    fun saveSnapshot(tempC: Double?, aqiRank: Int?, lat: Double?, lon: Double?, stationCode: String?) {
+    fun saveSnapshot(
+        tempC: Double?,
+        aqiRank: Int?,
+        lat: Double?,
+        lon: Double?,
+        stationCode: String?,
+        airScore: Int? = null,
+        pm25: Double? = null
+    ) {
         val editor = prefs.edit()
         if (tempC != null) editor.putFloat(KEY_LAST_TEMP, tempC.toFloat())
         if (aqiRank != null && aqiRank > 0) editor.putInt(KEY_LAST_AQI, aqiRank)
+        if (airScore != null && airScore > 0) editor.putInt(KEY_LAST_SCORE, airScore)
+        if (pm25 != null && pm25.isFinite()) editor.putFloat(KEY_LAST_PM25, pm25.toFloat())
         if (lat != null && lon != null) {
             editor.putFloat(KEY_LAST_LAT, lat.toFloat())
             editor.putFloat(KEY_LAST_LON, lon.toFloat())
@@ -70,7 +93,7 @@ class AlertPreferences(context: Context) {
         val lastId = prefs.getString(KEY_LAST_ALERT_ID, null)
         val lastTime = prefs.getLong(KEY_LAST_ALERT_TS, 0L)
         val elapsedMs = System.currentTimeMillis() - lastTime
-        return lastId == alertId && elapsedMs < 3 * 60 * 60 * 1000L // 3 hours dedup per Google UX guidance
+        return lastId == alertId && elapsedMs < 20 * 60 * 1000L // 20 min dedup so real swings are never swallowed
     }
 
     fun markAlertShown(alertId: String) {
@@ -84,9 +107,12 @@ class AlertPreferences(context: Context) {
         private const val KEY_POPUPS = "popups_enabled"
         private const val KEY_TEMP = "temp_alerts_enabled"
         private const val KEY_AIR = "air_alerts_enabled"
+        private const val KEY_BG_MONITOR = "bg_monitor_enabled"
         private const val KEY_SOUND = "alert_sound_preset"
         private const val KEY_LAST_TEMP = "last_temp_c"
         private const val KEY_LAST_AQI = "last_aqi_rank"
+        private const val KEY_LAST_SCORE = "last_air_score"
+        private const val KEY_LAST_PM25 = "last_pm25"
         private const val KEY_LAST_LAT = "last_lat"
         private const val KEY_LAST_LON = "last_lon"
         private const val KEY_LAST_STATION = "last_station_code"

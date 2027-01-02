@@ -212,7 +212,10 @@ object WeatherApi {
         station: StationData?,
         prevAqiRank: Int?,
         tempAlertsEnabled: Boolean,
-        airAlertsEnabled: Boolean
+        airAlertsEnabled: Boolean,
+        prevAirScore: Int? = null,
+        prevPm25: Double? = null,
+        sameLocation: Boolean = true
     ): List<ChangeAlert> {
         val alerts = mutableListOf<ChangeAlert>()
 
@@ -280,7 +283,10 @@ object WeatherApi {
 
         if (airAlertsEnabled && station != null) {
             val curRank = station.overallLevel.rank
-            if (prevAqiRank != null && prevAqiRank > 0 && curRank > 0 && curRank != prevAqiRank) {
+            val curScore = station.cycling.score
+            val curPm25 = station.pollutants[PollutantType.PM25]?.latestValue
+
+            if (sameLocation && prevAqiRank != null && prevAqiRank > 0 && curRank > 0 && curRank != prevAqiRank) {
                 val worsened = curRank > prevAqiRank
                 alerts.add(
                     ChangeAlert(
@@ -290,9 +296,40 @@ object WeatherApi {
                         } else {
                             "ჰაერის ხარისხი გაუმჯობესდა (${station.overallLevel.labelKa})"
                         },
-                        messageKa = "${station.cityKa} • ${station.displayName()} — ველო-ქულა: ${station.cycling.score}/100, სეირნობა: ${station.walking.score}/100.",
+                        messageKa = "${station.cityKa} • ${station.displayName()} — ქულა: ${prevAirScore ?: curScore} → $curScore/100.",
                         adviceKa = if (worsened) station.cycling.routeAdviceKa else "კარგი დროა ველო-გასვლის ან ფეხით სეირნობისთვის!",
                         severity = if (worsened && curRank >= AqiLevel.POOR.rank) AlertSeverity.CRITICAL else AlertSeverity.INFO
+                    )
+                )
+            } else if (sameLocation && prevAirScore != null && prevAirScore > 0 && curScore > 0 && abs(curScore - prevAirScore) >= 5) {
+                val worsened = curScore < prevAirScore
+                alerts.add(
+                    ChangeAlert(
+                        id = "aqi_score_${station.code}_$curScore",
+                        titleKa = if (worsened) {
+                            "ჰაერის ქულა დაეცა ($prevAirScore → $curScore)"
+                        } else {
+                            "ჰაერის ქულა გაუმჯობესდა ($prevAirScore → $curScore)"
+                        },
+                        messageKa = "${station.displayName()} — დონე: ${station.overallLevel.labelKa}" +
+                            (curPm25?.let { " • PM2.5: ${String.format("%.1f", it)} მკგ/მ³" } ?: ""),
+                        adviceKa = if (worsened) station.cycling.routeAdviceKa else "ჰაერი უფრო სუფთაა — მშვენიერი დროა გასვლისთვის!",
+                        severity = if (worsened) AlertSeverity.WARNING else AlertSeverity.INFO
+                    )
+                )
+            } else if (sameLocation && prevPm25 != null && curPm25 != null && abs(curPm25 - prevPm25) >= 3.0) {
+                val rose = curPm25 > prevPm25
+                alerts.add(
+                    ChangeAlert(
+                        id = "pm25_change_${station.code}_${curPm25.toInt()}",
+                        titleKa = if (rose) {
+                            "PM2.5 გაიზარდა (${String.format("%.1f", prevPm25)} → ${String.format("%.1f", curPm25)})"
+                        } else {
+                            "PM2.5 შემცირდა (${String.format("%.1f", prevPm25)} → ${String.format("%.1f", curPm25)})"
+                        },
+                        messageKa = "${station.displayName()} — ჰაერის ქულა: $curScore/100 (${station.overallLevel.labelKa}).",
+                        adviceKa = if (rose) "დააკვირდით ჰაერს; სეირნობისას აირჩიეთ მწვანე ზონა." else "ჰაერი იწმინდება!",
+                        severity = if (rose) AlertSeverity.WARNING else AlertSeverity.INFO
                     )
                 )
             } else if (curRank >= AqiLevel.POOR.rank) {

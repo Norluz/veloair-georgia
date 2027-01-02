@@ -58,10 +58,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ge.veloair.app.BuildConfig
+import ge.veloair.app.alerts.AirMonitorService
 import ge.veloair.app.alerts.AlertSoundPreset
 import ge.veloair.app.alerts.VeloNotificationHelper
 import ge.veloair.app.data.AlertSettings
@@ -282,10 +285,52 @@ fun GuideAndUpdateScreen(
                         }
                     }
 
+                    val monitorRunning by AirMonitorService.isRunning.collectAsStateWithLifecycle()
+                    val lastCheckKa by AirMonitorService.lastCheckKa.collectAsStateWithLifecycle()
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (monitorRunning) Color(0xFF10B981).copy(alpha = 0.12f) else VeloColors.SurfaceElevated,
+                        border = BorderStroke(
+                            1.dp,
+                            if (monitorRunning) Color(0xFF10B981).copy(alpha = 0.4f) else VeloColors.Border
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(if (monitorRunning) Color(0xFF10B981) else VeloColors.TextMuted)
+                            )
+                            Text(
+                                text = if (monitorRunning) {
+                                    "ცოცხალი მონიტორინგი ჩართულია (ყოველ 2 წთ + 15 წთ ფონური)" +
+                                        if (lastCheckKa.isNotBlank()) " • ბოლო: $lastCheckKa" else ""
+                                } else {
+                                    "ფონური ლაივ პროცესი გამორთულია"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (monitorRunning) Color(0xFF047857) else VeloColors.TextSecondary
+                            )
+                        }
+                    }
+
                     AlertSwitchRow(
                         title = "ცვლილებების Popup შეტყობინებები",
                         checked = alertSettings.popupsEnabled,
                         onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(popupsEnabled = it)) }
+                    )
+                    AlertSwitchRow(
+                        title = "ფონური ლაივ პროცესი (მუდმივი შემოწმება)",
+                        checked = alertSettings.backgroundMonitorEnabled,
+                        enabled = alertSettings.popupsEnabled,
+                        onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(backgroundMonitorEnabled = it)) }
                     )
                     AlertSwitchRow(
                         title = "ტემპერატურის ვარდნა / მატება (±2°C)",
@@ -294,11 +339,23 @@ fun GuideAndUpdateScreen(
                         onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(tempAlertsEnabled = it)) }
                     )
                     AlertSwitchRow(
-                        title = "ჰაერის ხარისხის ცვლილება",
+                        title = "ჰაერის ხარისხის ცვლილება (ქულა / PM2.5)",
                         checked = alertSettings.airAlertsEnabled,
                         enabled = alertSettings.popupsEnabled,
                         onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(airAlertsEnabled = it)) }
                     )
+
+                    OutlinedButton(
+                        onClick = { VeloNotificationHelper.openNotificationChannelSettings(context) },
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, VeloColors.Border)
+                    ) {
+                        Text(
+                            text = "ტელეფონის Popup / ბანერის პარამეტრები →",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = VeloColors.TextPrimary
+                        )
+                    }
 
                     HorizontalDivider(color = VeloColors.Border)
 

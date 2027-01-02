@@ -125,6 +125,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                 Lifecycle.Event.ON_START -> {
                     vm.setAppInForeground(true)
                     vm.refreshLocationStatus(context)
+                    vm.syncBackgroundMonitor(context)
                 }
                 Lifecycle.Event.ON_RESUME -> vm.refreshLocationStatus(context)
                 Lifecycle.Event.ON_STOP -> vm.setAppInForeground(false)
@@ -139,7 +140,9 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ -> }
+    ) { _ ->
+        vm.syncBackgroundMonitor(context)
+    }
 
     val multiPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -147,6 +150,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
         val locGranted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         vm.refreshLocationStatus(context)
+        vm.syncBackgroundMonitor(context)
         if (locGranted && DeviceLocationHelper.isLocationEnabled(context)) {
             vm.refreshUserLocation(switchToMyLocation = true)
         }
@@ -593,14 +597,16 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
         onUpdateClick = { vm.downloadAndInstallUpdate(context) }
     )
 
-    // Temperature & Air Quality Change Popup (Google Material 3 Alert)
-    ChangeAlertPopup(
-        alert = state.activeAlertPopup,
-        onDismiss = vm::dismissAlertPopup,
-        onDisablePopups = {
-            vm.updateAlertSettings(state.alertSettings.copy(popupsEnabled = false))
-        }
-    )
+    // Temperature & Air Quality Change Popup (queued cleanly after startup context picker)
+    if (!state.showContextPicker) {
+        ChangeAlertPopup(
+            alert = state.activeAlertPopup,
+            onDismiss = vm::dismissAlertPopup,
+            onDisablePopups = {
+                vm.updateAlertSettings(state.alertSettings.copy(popupsEnabled = false))
+            }
+        )
+    }
 
     // All-Georgia City Picker Sheet
     if (showCityPicker) {

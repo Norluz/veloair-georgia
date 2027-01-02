@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import ge.veloair.app.alerts.AirMonitorService
 import ge.veloair.app.alerts.AlertSoundManager
 import ge.veloair.app.alerts.AlertSoundPreset
 import ge.veloair.app.alerts.VeloNotificationHelper
@@ -196,12 +197,29 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     init {
         VeloNotificationHelper.ensureChannel(application)
         VeloNotificationHelper.schedulePeriodicChecks(application)
+        syncBackgroundMonitor(application)
         viewModelScope.launch(Dispatchers.IO) {
             AppUpdater.cleanupOldApks(application)
+        }
+        viewModelScope.launch {
+            AirMonitorService.latestAlert.collect { incoming ->
+                if (incoming != null && _uiState.value.activeAlertPopup?.id != incoming.id) {
+                    _uiState.update { it.copy(activeAlertPopup = incoming) }
+                }
+            }
         }
         loadStations(isManualRefresh = false)
         checkForAppUpdate(userInitiated = false)
         startAutoRefreshLoop()
+    }
+
+    fun syncBackgroundMonitor(context: Context) {
+        val s = _uiState.value.alertSettings
+        if (s.popupsEnabled && s.backgroundMonitorEnabled && VeloNotificationHelper.hasNotificationPermission(context)) {
+            AirMonitorService.start(context)
+        } else {
+            AirMonitorService.stop(context)
+        }
     }
 
     fun setAppInForeground(inForeground: Boolean) {
@@ -377,6 +395,10 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         weatherJob = viewModelScope.launch {
             val prevTemp = alertPrefs.getLastTempC()
             val prevAqi = alertPrefs.getLastAqiRank()
+            val prevScore = alertPrefs.getLastAirScore()
+            val prevPm25 = alertPrefs.getLastPm25()
+            val prevCode = alertPrefs.getLastStationCode()
+            val sameLocation = prevCode == null || prevCode == station.code
             val weather = WeatherApi.fetchWeather(station.lat, station.lon)
             val settings = _uiState.value.alertSettings
 
@@ -387,7 +409,10 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                     station = station,
                     prevAqiRank = prevAqi,
                     tempAlertsEnabled = settings.tempAlertsEnabled,
-                    airAlertsEnabled = settings.airAlertsEnabled
+                    airAlertsEnabled = settings.airAlertsEnabled,
+                    prevAirScore = prevScore,
+                    prevPm25 = prevPm25,
+                    sameLocation = sameLocation
                 )
             } else {
                 emptyList()
@@ -400,12 +425,15 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 VeloNotificationHelper.showSystemNotification(getApplication(), freshAlert)
             }
 
+            val pm25Now = station.pollutants[PollutantType.PM25]?.latestValue
             alertPrefs.saveSnapshot(
                 tempC = weather?.temperatureC,
                 aqiRank = station.overallLevel.rank,
                 lat = station.lat,
                 lon = station.lon,
-                stationCode = station.code
+                stationCode = station.code,
+                airScore = station.cycling.score,
+                pm25 = pm25Now
             )
 
             val crowd = LiveCrowdRadar.fetchLiveCountsForCity(
@@ -481,6 +509,7 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 activeAlertPopup = if (!newSettings.popupsEnabled) null else it.activeAlertPopup
             )
         }
+        syncBackgroundMonitor(getApplication())
     }
 
     fun previewSound(preset: AlertSoundPreset) {

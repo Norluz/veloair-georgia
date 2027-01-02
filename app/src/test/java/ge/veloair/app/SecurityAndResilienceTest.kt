@@ -15,6 +15,7 @@ import ge.veloair.app.data.StationData
 import ge.veloair.app.data.UserContextAdvisor
 import ge.veloair.app.data.UserContextMode
 import ge.veloair.app.data.WalkingAdvisor
+import ge.veloair.app.data.WeatherApi
 import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.ui.components.AtmosphereMode
 import ge.veloair.app.ui.components.resolveLiveAtmosphere
@@ -255,5 +256,59 @@ class SecurityAndResilienceTest {
         assertEquals(AlertSoundPreset.MOUNTAIN_WIND, AlertSoundPreset.fromId("breeze"))
         assertEquals(AlertSoundPreset.URGENT_ALERT, AlertSoundPreset.fromId("urgent"))
         assertEquals(AlertSoundPreset.CRYSTAL_DROP, AlertSoundPreset.fromId("unknown_id"))
+    }
+
+    @Test
+    fun detectAlertsTriggersOnScorePm25AndLevelChanges() {
+        fun sampleStation(pm25: Double, level: AqiLevel): StationData {
+            val map = mapOf(
+                PollutantType.PM25 to PollutantReading(PollutantType.PM25, pm25, null, level, emptyList())
+            )
+            val c = CyclingAdvisor.assess(map)
+            val w = WalkingAdvisor.assess(map, c.bestWindowKa)
+            return StationData(1, "GPS", 0, "ჩემი ლოკაცია", "ვაკე", 41.7, 44.76, 450, map, level, null, c, w)
+        }
+
+        val stGood = sampleStation(6.0, AqiLevel.GOOD)
+        val stDrop = sampleStation(9.5, AqiLevel.GOOD)
+        val scoreAlerts = WeatherApi.detectAlerts(
+            weather = null,
+            prevTempC = null,
+            station = stDrop,
+            prevAqiRank = AqiLevel.GOOD.rank,
+            tempAlertsEnabled = true,
+            airAlertsEnabled = true,
+            prevAirScore = stGood.cycling.score + 8,
+            prevPm25 = 6.0,
+            sameLocation = true
+        )
+        assertTrue(scoreAlerts.isNotEmpty())
+        assertTrue(scoreAlerts.first().titleKa.contains("ქულა"))
+
+        val pmAlerts = WeatherApi.detectAlerts(
+            weather = null,
+            prevTempC = null,
+            station = sampleStation(11.5, AqiLevel.GOOD),
+            prevAqiRank = AqiLevel.GOOD.rank,
+            tempAlertsEnabled = true,
+            airAlertsEnabled = true,
+            prevAirScore = null,
+            prevPm25 = 6.0,
+            sameLocation = true
+        )
+        assertTrue(pmAlerts.any { it.titleKa.contains("PM2.5") })
+
+        val noFalseAlerts = WeatherApi.detectAlerts(
+            weather = null,
+            prevTempC = null,
+            station = sampleStation(11.5, AqiLevel.GOOD),
+            prevAqiRank = AqiLevel.MODERATE.rank,
+            tempAlertsEnabled = true,
+            airAlertsEnabled = true,
+            prevAirScore = 95,
+            prevPm25 = 2.0,
+            sameLocation = false
+        )
+        assertTrue(noFalseAlerts.isEmpty())
     }
 }
