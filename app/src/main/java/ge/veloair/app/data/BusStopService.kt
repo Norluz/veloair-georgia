@@ -389,6 +389,71 @@ object BusStopService {
         vehicles
     }
 
+    suspend fun fetchRoutePolyline(arrival: LiveBusArrival): List<Pair<Double, Double>> = withContext(Dispatchers.IO) {
+        val routes = loadAllTtcRoutes()
+        if (routes.isEmpty()) return@withContext emptyList()
+        val route = routes.firstOrNull {
+            it.shortName.equals(arrival.shortName, ignoreCase = true) && it.isMinibus == arrival.isMinibus
+        } ?: routes.firstOrNull {
+            it.shortName.equals(arrival.shortName, ignoreCase = true)
+        } ?: return@withContext emptyList()
+
+        val primaryForward = !arrival.patternSuffix.startsWith("1")
+        val raw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/polyline?forward=$primaryForward")
+            ?.takeIf { it.isNotBlank() }
+            ?: executeTtcGet("$TTC_BASE_URL/routes/${route.id}/polyline?forward=${!primaryForward}")
+            ?: return@withContext emptyList()
+
+        val encoded = runCatching { JSONObject(raw).optString("encodedValue", "") }.getOrDefault("")
+        if (encoded.isBlank()) return@withContext emptyList()
+        decodeEncodedPolyline(encoded)
+    }
+
+    internal fun decodeEncodedPolyline(encoded: String): List<Pair<Double, Double>> {
+        if (encoded.isBlank()) return emptyList()
+        val poly = ArrayList<Pair<Double, Double>>()
+        var index = 0
+        val len = encoded.length
+        var lat = 0
+        var lng = 0
+
+        try {
+            while (index < len) {
+                var b: Int
+                var shift = 0
+                var result = 0
+                do {
+                    if (index >= len) return poly
+                    b = encoded[index++].code - 63
+                    result = result or ((b and 0x1f) shl shift)
+                    shift += 5
+                } while (b >= 0x20)
+                val dlat = if ((result and 1) != 0) (result shr 1).inv() else (result shr 1)
+                lat += dlat
+
+                shift = 0
+                result = 0
+                do {
+                    if (index >= len) return poly
+                    b = encoded[index++].code - 63
+                    result = result or ((b and 0x1f) shl shift)
+                    shift += 5
+                } while (b >= 0x20)
+                val dlng = if ((result and 1) != 0) (result shr 1).inv() else (result shr 1)
+                lng += dlng
+
+                val latD = lat / 1E5
+                val lonD = lng / 1E5
+                if (SafeHttpClient.isValidGeoCoord(latD, lonD)) {
+                    poly.add(latD to lonD)
+                }
+            }
+        } catch (_: Exception) {
+            return poly
+        }
+        return poly
+    }
+
     internal fun parseTtcRoutesJson(jsonStr: String): List<TtcRouteRef> {
         val arr = runCatching { JSONArray(jsonStr) }.getOrNull() ?: return emptyList()
         val out = ArrayList<TtcRouteRef>(arr.length())

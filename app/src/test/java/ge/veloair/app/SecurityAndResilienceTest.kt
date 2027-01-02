@@ -515,5 +515,15 @@ class SecurityAndResilienceTest {
         assertTrue(leaveNow.contains("ახლავე"))
         val leaveSoon = BusStopService.formatHomeDepartureAdviceKa(remainingSec = 600L, walkDistanceM = 200)
         assertTrue(leaveSoon.contains("გადით"))
+
+        // Official Google Encoded Polyline reference test vector
+        val decoded = BusStopService.decodeEncodedPolyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
+        assertEquals(3, decoded.size)
+        assertEquals(38.5, decoded[0].first, 0.001)
+        assertEquals(-120.2, decoded[0].second, 0.001)
+        assertEquals(40.7, decoded[1].first, 0.001)
+        assertEquals(-120.95, decoded[1].second, 0.001)
+        assertEquals(43.252, decoded[2].first, 0.001)
+        assertEquals(-126.453, decoded[2].second, 0.001)
     }
 }

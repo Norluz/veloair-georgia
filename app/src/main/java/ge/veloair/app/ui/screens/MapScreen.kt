@@ -135,6 +135,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -171,6 +172,9 @@ private const val PARKS_LAYER_ID = "ihaeri-parks-layer"
 
 private const val BUS_STOPS_SOURCE_ID = "ihaeri-bus-src"
 private const val BUS_STOPS_LAYER_ID = "ihaeri-bus-layer"
+
+private const val BUS_ROUTE_SOURCE_ID = "ihaeri-bus-route-src"
+private const val BUS_ROUTE_LAYER_ID = "ihaeri-bus-route-layer"
 
 private const val LIVE_BUS_SOURCE_ID = "ihaeri-live-bus-src"
 private const val LIVE_BUS_LAYER_ID = "ihaeri-live-bus-layer"
@@ -307,6 +311,22 @@ private fun ensureOverlaySourcesAndLayers(style: Style) {
         )
     }
 
+    // Tracked TTC bus route polyline (colored to match bus #00B38B or minibus #0033B4)
+    if (style.getSource(BUS_ROUTE_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(BUS_ROUTE_SOURCE_ID))
+    }
+    if (style.getLayer(BUS_ROUTE_LAYER_ID) == null) {
+        style.addLayer(
+            LineLayer(BUS_ROUTE_LAYER_ID, BUS_ROUTE_SOURCE_ID).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineWidth(5.5f),
+                PropertyFactory.lineOpacity(0.70f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+    }
+
     // Optional Cycling Climbs overlay
     if (style.getSource(CLIMBS_SOURCE_ID) == null) {
         style.addSource(GeoJsonSource(CLIMBS_SOURCE_ID))
@@ -392,20 +412,6 @@ private fun ensureOverlaySourcesAndLayers(style: Style) {
         )
     }
 
-    // Live moving bus/minibus GPS markers (drawn on top of stops)
-    if (style.getSource(LIVE_BUS_SOURCE_ID) == null) {
-        style.addSource(GeoJsonSource(LIVE_BUS_SOURCE_ID))
-    }
-    if (style.getLayer(LIVE_BUS_LAYER_ID) == null) {
-        style.addLayer(
-            SymbolLayer(LIVE_BUS_LAYER_ID, LIVE_BUS_SOURCE_ID).withProperties(
-                PropertyFactory.iconImage(Expression.get("iconId")),
-                PropertyFactory.iconAllowOverlap(true),
-                PropertyFactory.iconIgnorePlacement(true)
-            )
-        )
-    }
-
     // Live user GPS marker matching selected context mode emoji
     if (style.getSource(USER_SOURCE_ID) == null) {
         style.addSource(GeoJsonSource(USER_SOURCE_ID))
@@ -414,6 +420,21 @@ private fun ensureOverlaySourcesAndLayers(style: Style) {
         style.addLayer(
             SymbolLayer(USER_LAYER_ID, USER_SOURCE_ID).withProperties(
                 PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
+    // Live moving bus/minibus GPS markers (VERY TOP layer on the map, precision bottom-anchored)
+    if (style.getSource(LIVE_BUS_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(LIVE_BUS_SOURCE_ID))
+    }
+    if (style.getLayer(LIVE_BUS_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(LIVE_BUS_LAYER_ID, LIVE_BUS_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true)
             )
@@ -431,6 +452,8 @@ private fun syncMapOverlays(
     showBusStopsOverlay: Boolean,
     nearbyBusStops: List<BusStopInfo>,
     liveTrackedVehicles: List<LiveBusVehicle>,
+    trackedRoutePolyline: List<Pair<Double, Double>>,
+    trackedRouteColorHex: Long?,
     selectedStopId: String?,
     currentZoom: Double,
     weather: WeatherSnapshot?,
@@ -664,11 +687,25 @@ private fun syncMapOverlays(
     style.getSourceAs<GeoJsonSource>(CUSTOM_SOURCE_ID)
         ?.setGeoJson(FeatureCollection.fromFeatures(customFeatures))
 
-    // 6b. Live moving tracked bus/minibus GPS markers
+    // 6b. Tracked TTC bus route polyline
+    val busRouteFeatures = mutableListOf<Feature>()
+    if (!isNavigating && trackedRoutePolyline.size >= 2 && trackedRouteColorHex != null) {
+        val pts = trackedRoutePolyline.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
+        val hexStr = String.format("#%06X", trackedRouteColorHex and 0xFFFFFFL)
+        busRouteFeatures.add(
+            Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
+                addStringProperty("color", hexStr)
+            }
+        )
+    }
+    style.getSourceAs<GeoJsonSource>(BUS_ROUTE_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(busRouteFeatures))
+
+    // 6c. Live moving tracked bus/minibus GPS markers (drawn on VERY TOP layer)
     val liveBusFeatures = mutableListOf<Feature>()
     if (!isNavigating && liveTrackedVehicles.isNotEmpty()) {
         liveTrackedVehicles.take(8).forEachIndexed { idx, v ->
-            val iconId = "livebus_${v.shortName}_${v.colorHex}_${v.isMinibus}"
+            val iconId = "livebus_v2_${v.shortName}_${v.colorHex}_${v.isMinibus}"
             if (style.getImage(iconId) == null) {
                 style.addImage(
                     iconId,
@@ -753,6 +790,10 @@ fun MapScreen(
     var arrivalTargets by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var trackedArrival by remember { mutableStateOf<LiveBusArrival?>(null) }
     var liveTrackedVehicles by remember { mutableStateOf<List<LiveBusVehicle>>(emptyList()) }
+    var animatedLiveVehicles by remember { mutableStateOf<List<LiveBusVehicle>>(emptyList()) }
+    var trackedRoutePolyline by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
+    var isTrackingBusOnMap by remember { mutableStateOf(false) }
+    var autoFollowLiveBus by remember { mutableStateOf(true) }
     var isLoadingLiveVehicles by remember { mutableStateOf(false) }
     var busFetchJob by remember { mutableStateOf<Job?>(null) }
 
@@ -826,6 +867,40 @@ fun MapScreen(
         arrivalTargets = next
     }
 
+    fun frameBusAndStop(vehicle: LiveBusVehicle, stop: BusStopInfo) {
+        val map = mapLibreRef ?: return
+        val distM = AirInterpolator.haversineKm(vehicle.lat, vehicle.lon, stop.lat, stop.lon) * 1000.0
+        if (distM > 80.0) {
+            val bounds = LatLngBounds.Builder()
+                .include(LatLng(vehicle.lat, vehicle.lon))
+                .include(LatLng(stop.lat, stop.lon))
+                .build()
+            map.animateCamera(
+                CameraUpdateFactory.newLatLngBounds(
+                    bounds,
+                    (48 * density).toInt(),
+                    (96 * density).toInt(),
+                    (48 * density).toInt(),
+                    (200 * density).toInt()
+                ),
+                650
+            )
+        } else {
+            animateCameraTo(vehicle.lat, vehicle.lon, zoom = 16.5)
+        }
+    }
+
+    fun closeAllBusTracking() {
+        focusedBusStop = null
+        trackedArrival = null
+        liveTrackedVehicles = emptyList()
+        animatedLiveVehicles = emptyList()
+        trackedRoutePolyline = emptyList()
+        isTrackingBusOnMap = false
+        autoFollowLiveBus = true
+        isLoadingBusStop = false
+    }
+
     fun selectAndLoadBusStop(stop: BusStopInfo) {
         focusedStation = null
         tappedPointEstimate = null
@@ -834,6 +909,10 @@ fun MapScreen(
         busFilterTab = 0
         trackedArrival = null
         liveTrackedVehicles = emptyList()
+        animatedLiveVehicles = emptyList()
+        trackedRoutePolyline = emptyList()
+        isTrackingBusOnMap = false
+        autoFollowLiveBus = true
         focusedBusStop = stop
         isLoadingBusStop = true
         nowEpochMs = System.currentTimeMillis()
@@ -881,23 +960,73 @@ fun MapScreen(
         }
     }
 
-    // Continuous 10-second live GPS tracking of the selected/soonest bus or minibus
-    LaunchedEffect(focusedBusStop?.stopId, trackedArrival?.shortName, trackedArrival?.patternSuffix) {
+    // Continuous live GPS tracking (4s when map tracking mode is active) + smooth road gliding + polyline
+    LaunchedEffect(focusedBusStop?.stopId, trackedArrival?.shortName, trackedArrival?.patternSuffix, isTrackingBusOnMap) {
         val stop = focusedBusStop
         val arr = trackedArrival
         if (stop == null || arr == null || !stop.isTtcOfficial) {
             liveTrackedVehicles = emptyList()
+            animatedLiveVehicles = emptyList()
+            trackedRoutePolyline = emptyList()
             isLoadingLiveVehicles = false
             return@LaunchedEffect
         }
+
+        // Fetch route polyline once if empty or switching route
+        if (trackedRoutePolyline.isEmpty()) {
+            val poly = BusStopService.fetchRoutePolyline(arr)
+            if (focusedBusStop?.stopId == stop.stopId && trackedArrival?.shortName == arr.shortName) {
+                trackedRoutePolyline = poly
+            }
+        }
+
+        var didInitialFrame = false
         while (focusedBusStop?.stopId == stop.stopId && trackedArrival?.shortName == arr.shortName) {
             isLoadingLiveVehicles = liveTrackedVehicles.isEmpty()
-            val vehicles = BusStopService.fetchLiveVehiclePositions(arr, stop)
+            val fresh = BusStopService.fetchLiveVehiclePositions(arr, stop)
             if (focusedBusStop?.stopId == stop.stopId && trackedArrival?.shortName == arr.shortName) {
-                liveTrackedVehicles = vehicles
+                val prevClosest = animatedLiveVehicles.firstOrNull()
+                val newClosest = fresh.firstOrNull()
+                liveTrackedVehicles = fresh
                 isLoadingLiveVehicles = false
+
+                if (newClosest != null) {
+                    if (isTrackingBusOnMap && !didInitialFrame) {
+                        didInitialFrame = true
+                        animatedLiveVehicles = fresh
+                        frameBusAndStop(newClosest, stop)
+                    } else if (prevClosest != null &&
+                        AirInterpolator.haversineKm(prevClosest.lat, prevClosest.lon, newClosest.lat, newClosest.lon) < 1.5
+                    ) {
+                        // Smooth 1-second 20-step gliding animation along street!
+                        val steps = 20
+                        val startLat = prevClosest.lat
+                        val startLon = prevClosest.lon
+                        val dLat = newClosest.lat - startLat
+                        val dLon = newClosest.lon - startLon
+                        for (s in 1..steps) {
+                            val t = s.toDouble() / steps
+                            val gliding = newClosest.copy(
+                                lat = startLat + dLat * t,
+                                lon = startLon + dLon * t
+                            )
+                            animatedLiveVehicles = listOf(gliding) + fresh.drop(1)
+                            delay(50L)
+                        }
+                        if (isTrackingBusOnMap && autoFollowLiveBus) {
+                            animateCameraTo(newClosest.lat, newClosest.lon, zoom = null, durationMs = 450)
+                        }
+                    } else {
+                        animatedLiveVehicles = fresh
+                        if (isTrackingBusOnMap && autoFollowLiveBus) {
+                            animateCameraTo(newClosest.lat, newClosest.lon, zoom = null, durationMs = 450)
+                        }
+                    }
+                } else {
+                    animatedLiveVehicles = emptyList()
+                }
             }
-            delay(10_000L)
+            delay(if (isTrackingBusOnMap) 4_000L else 8_000L)
         }
     }
 
@@ -989,7 +1118,9 @@ fun MapScreen(
         showParksOverlay,
         showBusStopsOverlay,
         nearbyBusStops,
-        liveTrackedVehicles,
+        animatedLiveVehicles,
+        trackedRoutePolyline,
+        trackedArrival?.colorHex,
         focusedBusStop?.stopId,
         currentZoom,
         state.weather,
@@ -1011,7 +1142,9 @@ fun MapScreen(
                 showParksOverlay = showParksOverlay,
                 showBusStopsOverlay = showBusStopsOverlay,
                 nearbyBusStops = nearbyBusStops,
-                liveTrackedVehicles = liveTrackedVehicles,
+                liveTrackedVehicles = animatedLiveVehicles,
+                trackedRoutePolyline = trackedRoutePolyline,
+                trackedRouteColorHex = trackedArrival?.colorHex,
                 selectedStopId = focusedBusStop?.stopId,
                 currentZoom = currentZoom,
                 weather = state.weather,
@@ -1394,8 +1527,10 @@ fun MapScreen(
             }
         )
 
-        // TOP OVERLAY: Either Live Turn-by-Turn Banner OR Clean Search & Layer Controls
+        // TOP OVERLAY: Live Turn-by-Turn Banner OR Live Bus Tracker Pill OR Search & Layer Controls
         val navRoute = activeRoute
+        val trackingStopTop = focusedBusStop
+        val trackingArrTop = trackedArrival ?: trackingStopTop?.arrivals?.firstOrNull { it.realtime } ?: trackingStopTop?.arrivals?.firstOrNull()
         if (isNavigating && navRoute != null) {
             val step = navRoute.steps.getOrNull(currentStepIndex)
             val nextStep = navRoute.steps.getOrNull(currentStepIndex + 1)
@@ -1475,6 +1610,91 @@ fun MapScreen(
                             color = Color.White.copy(alpha = 0.85f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        } else if (isTrackingBusOnMap && trackingStopTop != null && trackingArrTop != null) {
+            val tColor = Color(trackingArrTop.colorHex)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = VeloColors.Surface.copy(alpha = 0.97f),
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, tColor.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, start = 12.dp, end = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = { isTrackingBusOnMap = false },
+                        shape = RoundedCornerShape(10.dp),
+                        color = VeloColors.SurfaceElevated
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronLeft,
+                                contentDescription = "ტაბლო",
+                                tint = VeloColors.TextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "ტაბლო",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VeloColors.TextPrimary
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = tColor
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (trackingArrTop.isMinibus) {
+                                TtcMinibusVectorIcon(tint = Color.White, modifier = Modifier.size(13.dp))
+                            } else {
+                                TtcBusVectorIcon(tint = Color.White, modifier = Modifier.size(13.dp))
+                            }
+                            Text(
+                                text = "№${trackingArrTop.shortName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    BlinkingLiveGreenDot(sizeDp = 7)
+                    Text(
+                        text = "ცოცხალი რუკა",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = VeloColors.TextPrimary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    IconButton(
+                        onClick = { closeAllBusTracking() },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "დახურვა",
+                            tint = VeloColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -1973,6 +2193,151 @@ fun MapScreen(
                 val walkDistM = state.userLatLon?.let { (uLat, uLon) ->
                     (AirInterpolator.haversineKm(uLat, uLon, busStop.lat, busStop.lon) * 1000.0).roundToInt()
                 }
+                if (isTrackingBusOnMap && activeTracked != null) {
+                    val tColor = Color(activeTracked.colorHex)
+                    val countdownText = if (trackedRemainingSec != null) {
+                        BusStopService.formatRemainingSecondsKa(trackedRemainingSec, activeTracked.realtime)
+                    } else {
+                        "..."
+                    }
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = VeloColors.Surface.copy(alpha = 0.98f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                        border = BorderStroke(1.2.dp, tColor.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = tColor
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (activeTracked.isMinibus) {
+                                            TtcMinibusVectorIcon(tint = Color.White, modifier = Modifier.size(15.dp))
+                                        } else {
+                                            TtcBusVectorIcon(tint = Color.White, modifier = Modifier.size(15.dp))
+                                        }
+                                        Text(
+                                            text = activeTracked.shortName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = activeTracked.headsignKa,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = VeloColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = when {
+                                            closestVehicle != null ->
+                                                "📍 ახლა: ${closestVehicle.nearestStopNameKa} (${formatDistKa(closestVehicle.distanceToUserStopM.toDouble())})"
+                                            isLoadingLiveVehicles ->
+                                                "ვეძებთ GPS პოზიციას..."
+                                            else ->
+                                                "GPS სიგნალი იტვირთება..."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VeloColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF10B981).copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.45f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (activeTracked.realtime) {
+                                            BlinkingLiveGreenDot(sizeDp = 7)
+                                        }
+                                        Text(
+                                            text = countdownText,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF059669),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            if (walkDistM != null && trackedRemainingSec != null && walkDistM in 10..2500) {
+                                Text(
+                                    text = BusStopService.formatHomeDepartureAdviceKa(trackedRemainingSec, walkDistM),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF059669)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        autoFollowLiveBus = true
+                                        closestVehicle?.let {
+                                            animateCameraTo(it.lat, it.lon, zoom = 16.6, durationMs = 550)
+                                        }
+                                    },
+                                    enabled = closestVehicle != null,
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 7.dp, horizontal = 6.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = tColor,
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    Text("🎯 ავტობუსზე", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        autoFollowLiveBus = false
+                                        closestVehicle?.let { frameBusAndStop(it, busStop) }
+                                            ?: animateCameraTo(busStop.lat, busStop.lon, zoom = 15.8)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 7.dp, horizontal = 6.dp),
+                                    border = BorderStroke(1.dp, tColor.copy(alpha = 0.55f))
+                                ) {
+                                    Text("📍 გაჩერება", style = MaterialTheme.typography.labelSmall, color = VeloColors.TextPrimary, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { isTrackingBusOnMap = false },
+                                    modifier = Modifier.weight(0.9f),
+                                    contentPadding = PaddingValues(vertical = 7.dp, horizontal = 6.dp),
+                                    border = BorderStroke(1.dp, VeloColors.Border)
+                                ) {
+                                    Text("📋 ტაბლო", style = MaterialTheme.typography.labelSmall, color = VeloColors.TextPrimary, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                } else {
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = VeloColors.Surface.copy(alpha = 0.99f)),
@@ -2100,12 +2465,7 @@ fun MapScreen(
                                 }
                             }
                             IconButton(
-                                onClick = {
-                                    focusedBusStop = null
-                                    trackedArrival = null
-                                    liveTrackedVehicles = emptyList()
-                                    isLoadingBusStop = false
-                                },
+                                onClick = { closeAllBusTracking() },
                                 modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(
@@ -2164,11 +2524,9 @@ fun MapScreen(
                                         if (closestVehicle != null) {
                                             Surface(
                                                 onClick = {
-                                                    animateCameraTo(
-                                                        lat = closestVehicle.lat,
-                                                        lon = closestVehicle.lon,
-                                                        zoom = 15.8
-                                                    )
+                                                    isTrackingBusOnMap = true
+                                                    autoFollowLiveBus = true
+                                                    frameBusAndStop(closestVehicle, busStop)
                                                 },
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = trackColor
@@ -2301,8 +2659,19 @@ fun MapScreen(
                                                     else VeloColors.SurfaceElevated
                                                 )
                                                 .clickable {
+                                                    val changedRoute = trackedArrival?.shortName != arrival.shortName ||
+                                                        trackedArrival?.patternSuffix != arrival.patternSuffix
                                                     trackedArrival = arrival
-                                                    liveTrackedVehicles = emptyList()
+                                                    if (changedRoute) {
+                                                        liveTrackedVehicles = emptyList()
+                                                        animatedLiveVehicles = emptyList()
+                                                        trackedRoutePolyline = emptyList()
+                                                    }
+                                                    isTrackingBusOnMap = true
+                                                    autoFollowLiveBus = true
+                                                    liveTrackedVehicles.firstOrNull()?.let {
+                                                        frameBusAndStop(it, busStop)
+                                                    }
                                                 }
                                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -2444,6 +2813,7 @@ fun MapScreen(
                             Text("🚶 ფეხით გზა გაჩერებამდე", style = MaterialTheme.typography.labelMedium)
                         }
                     }
+                }
                 }
             } else if (pt != null) {
                 val accent = pt.overallLevel.color
@@ -2755,8 +3125,8 @@ fun MapScreen(
                 }
             }
 
-            // Legend Bar (hidden during active turn-by-turn navigation for unobstructed view)
-            if (!isNavigating) {
+            // Legend Bar (hidden during active turn-by-turn navigation & live bus tracking for unobstructed view)
+            if (!isNavigating && !isTrackingBusOnMap) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = VeloColors.Surface.copy(alpha = 0.96f),
@@ -3195,43 +3565,66 @@ private fun createLiveVehiclePinBitmap(
     val density = context.resources.displayMetrics.density
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
-        textSize = 11.5f * density
+        textSize = 13f * density
         textAlign = Paint.Align.LEFT
         isFakeBoldText = true
     }
     val textW = textPaint.measureText(shortName)
-    val h = (26 * density).toInt()
-    val w = (textW + 34f * density).toInt().coerceAtLeast((54 * density).toInt())
-    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val pillH = (32 * density)
+    val tipH = (7 * density)
+    val totalH = (pillH + tipH + 2f * density).toInt()
+    val w = (textW + 44f * density).toInt().coerceAtLeast((68 * density).toInt())
+    val bitmap = Bitmap.createBitmap(w, totalH, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
-    val rect = RectF(1.5f * density, 1.5f * density, w - 1.5f * density, h - 1.5f * density)
-    val r = h / 2f
+    val r = pillH / 2f
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
         style = Paint.Style.FILL
-        setShadowLayer(3f * density, 0f, 1.5f * density, android.graphics.Color.argb(110, 15, 23, 42))
+        setShadowLayer(4f * density, 0f, 1.5f * density, android.graphics.Color.argb(145, 15, 23, 42))
     }
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorArgb
         style = Paint.Style.FILL
     }
-    canvas.drawRoundRect(rect, r, r, borderPaint)
-    val inner = RectF(3f * density, 3f * density, w - 3f * density, h - 3f * density)
-    canvas.drawRoundRect(inner, r - 1.5f * density, r - 1.5f * density, fillPaint)
 
-    // Mini vector icon on left inside pill
-    val iconLeft = 7.5f * density
-    val iconSize = (if (isMinibus) 10.5f else 11.5f) * density
-    val iconTop = (h - iconSize) / 2f
+    // Bottom pointer triangle (exact anchor tip!)
+    val cx = w / 2f
+    val tipY = pillH + tipH
+    val outerTip = Path().apply {
+        moveTo(cx - 7.5f * density, pillH - 2f * density)
+        lineTo(cx, tipY)
+        lineTo(cx + 7.5f * density, pillH - 2f * density)
+        close()
+    }
+    canvas.drawPath(outerTip, borderPaint)
+
+    val outerPill = RectF(2f * density, 2f * density, w - 2f * density, pillH)
+    canvas.drawRoundRect(outerPill, r, r, borderPaint)
+
+    val innerTip = Path().apply {
+        moveTo(cx - 5f * density, pillH - 3f * density)
+        lineTo(cx, tipY - 2.2f * density)
+        lineTo(cx + 5f * density, pillH - 3f * density)
+        close()
+    }
+    canvas.drawPath(innerTip, fillPaint)
+
+    val innerPill = RectF(4f * density, 4f * density, w - 4f * density, pillH - 2f * density)
+    canvas.drawRoundRect(innerPill, r - 2f * density, r - 2f * density, fillPaint)
+
+    // Crisp vector icon on left
+    val iconLeft = 9f * density
+    val iconSize = (if (isMinibus) 12.5f else 13.5f) * density
+    val iconTop = (pillH + 2f * density - iconSize) / 2f
     val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
         style = Paint.Style.FILL
     }
     canvas.drawRoundRect(
         RectF(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize * 0.85f),
-        2f * density,
-        2f * density,
+        2.4f * density,
+        2.4f * density,
         whitePaint
     )
     val winPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -3240,26 +3633,32 @@ private fun createLiveVehiclePinBitmap(
     }
     canvas.drawRoundRect(
         RectF(
-            iconLeft + iconSize * 0.16f,
-            iconTop + iconSize * 0.18f,
-            iconLeft + iconSize * 0.84f,
-            iconTop + iconSize * 0.50f
+            iconLeft + iconSize * 0.15f,
+            iconTop + iconSize * 0.17f,
+            iconLeft + iconSize * 0.85f,
+            iconTop + iconSize * 0.52f
         ),
-        1f * density,
-        1f * density,
+        1.1f * density,
+        1.1f * density,
         winPaint
     )
 
-    // Route number text
-    val textY = h / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
-    canvas.drawText(shortName, iconLeft + iconSize + 4.5f * density, textY, textPaint)
+    // Bold route number
+    val midY = (pillH + 2f * density) / 2f
+    val textY = midY - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText(shortName, iconLeft + iconSize + 5f * density, textY, textPaint)
 
-    // Live emerald dot on right edge
+    // Bright green LIVE halo dot on right
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(120, 52, 211, 153)
+        style = Paint.Style.FILL
+    }
     val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.parseColor("#34D399")
         style = Paint.Style.FILL
     }
-    canvas.drawCircle(w - 8.5f * density, h / 2f, 2.8f * density, dotPaint)
+    canvas.drawCircle(w - 11f * density, midY, 5.2f * density, haloPaint)
+    canvas.drawCircle(w - 11f * density, midY, 3.2f * density, dotPaint)
 
     return bitmap
 }
