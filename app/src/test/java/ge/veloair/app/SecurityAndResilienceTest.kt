@@ -445,4 +445,43 @@ class SecurityAndResilienceTest {
         assertTrue(stop?.routes?.get(2)?.isMinibus ?: false)
         assertEquals("12 წთ", stop?.routes?.get(0)?.intervalKa)
     }
+
+    @Test
+    fun ttcStopsAndLiveArrivalsParseAndCountdownFormatsCorrectly() {
+        val stopsJson = """
+            [
+              {"id":"1:996","code":"996","name":"ანა ანტონოვსკაიას ქუჩა","lat":41.724369,"lon":44.748007,"vehicleMode":"BUS"},
+              {"id":"1:metro_1_10","code":null,"name":"მ/ს რუსთაველი","lat":41.704138,"lon":44.789613,"vehicleMode":"SUBWAY"},
+              {"id":"1:gondola_1","code":null,"name":"რიყე","lat":41.692039,"lon":44.810776,"vehicleMode":"GONDOLA"}
+            ]
+        """.trimIndent()
+        val stops = BusStopService.parseTtcStopsJson(stopsJson)
+        assertEquals(2, stops.size)
+        assertTrue(stops[0].isTtcOfficial)
+        assertEquals("1:996", stops[0].stopId)
+        assertEquals("996", stops[0].stopCode)
+        assertEquals("SUBWAY", stops[1].vehicleMode)
+        assertEquals(null, stops[1].stopCode)
+
+        val arrivalsJson = """
+            [
+              {"shortName":"304","color":"00B38B","headsign":"გლდანი","vehicleMode":"BUS","realtime":true,"realtimeArrivalMinutes":13,"scheduledArrivalMinutes":-82},
+              {"shortName":"531","color":"0033B4","headsign":"თბილისი მოლი","vehicleMode":"BUS","realtime":true,"realtimeArrivalMinutes":1,"scheduledArrivalMinutes":18},
+              {"shortName":"300","color":"00B38B","headsign":"ბარათაშვილი","vehicleMode":"BUS","realtime":false,"realtimeArrivalMinutes":0,"scheduledArrivalMinutes":6}
+            ]
+        """.trimIndent()
+        val arrivals = BusStopService.parseTtcArrivalTimesJson(arrivalsJson)
+        assertEquals(listOf("531", "300", "304"), arrivals.map { it.shortName })
+        assertTrue(arrivals[0].isMinibus)
+        assertFalse(arrivals[2].isMinibus)
+        assertTrue(arrivals[0].realtime)
+        assertFalse(arrivals[1].realtime)
+        assertEquals(6, arrivals[1].arrivalMinutes)
+
+        assertEquals("ახლა", BusStopService.formatLiveCountdownKa(1, elapsedSeconds = 50, isRealtime = true))
+        assertEquals("45 წმ", BusStopService.formatLiveCountdownKa(1, elapsedSeconds = 15, isRealtime = true))
+        assertEquals("2 წთ 30 წმ", BusStopService.formatLiveCountdownKa(3, elapsedSeconds = 30, isRealtime = true))
+        assertEquals("13 წთ", BusStopService.formatLiveCountdownKa(13, elapsedSeconds = 0, isRealtime = true))
+        assertEquals("~18 წთ", BusStopService.formatLiveCountdownKa(18, elapsedSeconds = 10, isRealtime = false))
+    }
 }

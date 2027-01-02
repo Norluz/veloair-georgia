@@ -3,7 +3,14 @@ package ge.veloair.app.ui.screens
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,6 +47,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Park
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terrain
@@ -66,6 +74,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -168,7 +177,10 @@ private const val USER_SOURCE_ID = "ihaeri-user-src"
 private const val USER_LAYER_ID = "ihaeri-user-layer"
 
 private const val DEST_ICON_ID = "ihaeri-dest-flag"
-private const val BUS_ICON_ID = "ihaeri-bus-pin"
+private const val TTC_BUS_ICON_ID = "ttc-bus-pin"
+private const val TTC_BUS_ACTIVE_ICON_ID = "ttc-bus-pin-active"
+private const val TTC_METRO_ICON_ID = "ttc-metro-pin"
+private const val TTC_METRO_ACTIVE_ICON_ID = "ttc-metro-pin-active"
 
 private enum class IhaeriMapStyle(
     val labelKa: String,
@@ -312,7 +324,7 @@ private fun ensureOverlaySourcesAndLayers(style: Style) {
         )
     }
 
-    // Live Bus Stops overlay (loaded when zoomed in)
+    // Live Bus Stops overlay (TTC precision bottom-anchored teardrop pins)
     if (style.getSource(BUS_STOPS_SOURCE_ID) == null) {
         style.addSource(GeoJsonSource(BUS_STOPS_SOURCE_ID))
     }
@@ -320,6 +332,7 @@ private fun ensureOverlaySourcesAndLayers(style: Style) {
         style.addLayer(
             SymbolLayer(BUS_STOPS_LAYER_ID, BUS_STOPS_SOURCE_ID).withProperties(
                 PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true)
             )
@@ -392,6 +405,7 @@ private fun syncMapOverlays(
     showParksOverlay: Boolean,
     showBusStopsOverlay: Boolean,
     nearbyBusStops: List<BusStopInfo>,
+    selectedStopId: String?,
     currentZoom: Double,
     weather: WeatherSnapshot?,
     liveUsers: Int,
@@ -513,28 +527,35 @@ private fun syncMapOverlays(
     style.getSourceAs<GeoJsonSource>(PARKS_SOURCE_ID)
         ?.setGeoJson(FeatureCollection.fromFeatures(parkFeatures))
 
-    // 4. Live Bus Stops overlay (shown when zoomed in >= 14.0)
+    // 4. Official TTC Bus & Metro Stops overlay (precision bottom-anchored teardrop pins)
     val busFeatures = mutableListOf<Feature>()
     if (showBusStopsOverlay && !isNavigating && currentZoom >= 14.0 && nearbyBusStops.isNotEmpty()) {
-        if (style.getImage(BUS_ICON_ID) == null) {
-            style.addImage(
-                BUS_ICON_ID,
-                createAqiMarkerBitmap(
-                    context = context,
-                    fillColor = android.graphics.Color.parseColor("#0284C7"),
-                    textColor = android.graphics.Color.WHITE,
-                    label = "🚌",
-                    isCustomPin = false,
-                    sizeDp = 30
-                )
-            )
+        if (style.getImage(TTC_BUS_ICON_ID) == null) {
+            style.addImage(TTC_BUS_ICON_ID, createTtcStopPinBitmap(context, isMetro = false, isSelected = false))
+        }
+        if (style.getImage(TTC_BUS_ACTIVE_ICON_ID) == null) {
+            style.addImage(TTC_BUS_ACTIVE_ICON_ID, createTtcStopPinBitmap(context, isMetro = false, isSelected = true))
+        }
+        if (style.getImage(TTC_METRO_ICON_ID) == null) {
+            style.addImage(TTC_METRO_ICON_ID, createTtcStopPinBitmap(context, isMetro = true, isSelected = false))
+        }
+        if (style.getImage(TTC_METRO_ACTIVE_ICON_ID) == null) {
+            style.addImage(TTC_METRO_ACTIVE_ICON_ID, createTtcStopPinBitmap(context, isMetro = true, isSelected = true))
         }
         nearbyBusStops.forEach { stop ->
+            val isMetro = stop.vehicleMode == "SUBWAY"
+            val isSel = stop.stopId == selectedStopId
+            val iconId = when {
+                isMetro && isSel -> TTC_METRO_ACTIVE_ICON_ID
+                isMetro -> TTC_METRO_ICON_ID
+                isSel -> TTC_BUS_ACTIVE_ICON_ID
+                else -> TTC_BUS_ICON_ID
+            }
             busFeatures.add(
                 Feature.fromGeometry(Point.fromLngLat(stop.lon, stop.lat)).apply {
                     addStringProperty("kind", "bus_stop")
-                    addStringProperty("osmId", stop.osmId.toString())
-                    addStringProperty("iconId", BUS_ICON_ID)
+                    addStringProperty("stopId", stop.stopId)
+                    addStringProperty("iconId", iconId)
                 }
             )
         }
@@ -661,6 +682,8 @@ fun MapScreen(
     var nearbyBusStops by remember { mutableStateOf<List<BusStopInfo>>(emptyList()) }
     var focusedBusStop by remember { mutableStateOf<BusStopInfo?>(null) }
     var isLoadingBusStop by remember { mutableStateOf(false) }
+    var busFilterTab by remember { mutableIntStateOf(0) } // 0=ყველა, 1=ავტობუსი, 2=მიკროავტობუსი
+    var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var busFetchJob by remember { mutableStateOf<Job?>(null) }
 
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
@@ -722,18 +745,41 @@ fun MapScreen(
         tappedPointEstimate = null
         focusedParkBusyness = null
         onClearMapTarget()
+        busFilterTab = 0
         focusedBusStop = stop
         isLoadingBusStop = true
+        nowEpochMs = System.currentTimeMillis()
         animateCameraTo(stop.lat, stop.lon)
         scope.launch {
-            val detailed = BusStopService.fetchBusStopDetails(
-                lat = stop.lat,
-                lon = stop.lon,
-                stopOsmId = stop.osmId
-            )
-            if (focusedBusStop?.osmId == stop.osmId) {
-                focusedBusStop = detailed ?: stop
+            val detailed = BusStopService.fetchLiveArrivalsForStop(stop)
+            if (focusedBusStop?.stopId == stop.stopId) {
+                focusedBusStop = detailed
+                nowEpochMs = System.currentTimeMillis()
                 isLoadingBusStop = false
+            }
+        }
+    }
+
+    // Preload official Tbilisi TTC stops once when entering the Map tab
+    LaunchedEffect(Unit) {
+        BusStopService.loadAllTtcStops()
+    }
+
+    // Live 1-second countdown ticker + 15-second TTC auto-refresh when stop board is open
+    LaunchedEffect(focusedBusStop?.stopId) {
+        val activeStopId = focusedBusStop?.stopId ?: return@LaunchedEffect
+        var tick = 0
+        while (focusedBusStop?.stopId == activeStopId) {
+            delay(1000L)
+            nowEpochMs = System.currentTimeMillis()
+            tick++
+            val currentStop = focusedBusStop
+            if (tick % 15 == 0 && currentStop != null && currentStop.isTtcOfficial) {
+                val refreshed = BusStopService.fetchLiveArrivalsForStop(currentStop)
+                if (focusedBusStop?.stopId == activeStopId) {
+                    focusedBusStop = refreshed
+                    nowEpochMs = System.currentTimeMillis()
+                }
             }
         }
     }
@@ -826,6 +872,7 @@ fun MapScreen(
         showParksOverlay,
         showBusStopsOverlay,
         nearbyBusStops,
+        focusedBusStop?.stopId,
         currentZoom,
         state.weather,
         liveUsersCount,
@@ -846,6 +893,7 @@ fun MapScreen(
                 showParksOverlay = showParksOverlay,
                 showBusStopsOverlay = showBusStopsOverlay,
                 nearbyBusStops = nearbyBusStops,
+                selectedStopId = focusedBusStop?.stopId,
                 currentZoom = currentZoom,
                 weather = state.weather,
                 liveUsers = liveUsersCount,
@@ -1069,9 +1117,8 @@ fun MapScreen(
                                         }
                                     }
                                     "bus_stop" -> {
-                                        val idStr = feat.getStringProperty("osmId")
-                                        val osmId = idStr?.toLongOrNull()
-                                        val stop = latestNearbyBusStops.firstOrNull { it.osmId == osmId }
+                                        val stopId = feat.getStringProperty("stopId")
+                                        val stop = latestNearbyBusStops.firstOrNull { it.stopId == stopId }
                                         if (stop != null) {
                                             searchResults = emptyList()
                                             selectAndLoadBusStop(stop)
@@ -1132,7 +1179,7 @@ fun MapScreen(
                             searchResults = emptyList()
                             if (map.cameraPosition.zoom >= 14.2) {
                                 scope.launch {
-                                    val nearbyStop = BusStopService.fetchBusStopDetails(
+                                    val nearbyStop = BusStopService.findClosestStopAtPoint(
                                         lat = latLng.latitude,
                                         lon = latLng.longitude,
                                         maxRadiusM = 45
@@ -1141,8 +1188,10 @@ fun MapScreen(
                                         focusedStation = null
                                         tappedPointEstimate = null
                                         focusedParkBusyness = null
+                                        busFilterTab = 0
                                         onClearMapTarget()
                                         focusedBusStop = nearbyStop
+                                        nowEpochMs = System.currentTimeMillis()
                                         isLoadingBusStop = false
                                     } else {
                                         val est = AirInterpolator.estimateForPoint(
@@ -1779,80 +1828,316 @@ fun MapScreen(
                         stations = state.stations
                     )
                 }
+                val isMetroStop = busStop.vehicleMode == "SUBWAY"
+                val accentColor = if (isMetroStop) Color(0xFFDC2626) else Color(0xFF00B38B)
+                val elapsedSec = if (busStop.fetchedAtMs > 0L) {
+                    ((nowEpochMs - busStop.fetchedAtMs) / 1000L).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                val hasBuses = busStop.arrivals.any { !it.isMinibus }
+                val hasMinibuses = busStop.arrivals.any { it.isMinibus }
+                val filteredArrivals = when (busFilterTab) {
+                    1 -> busStop.arrivals.filter { !it.isMinibus }
+                    2 -> busStop.arrivals.filter { it.isMinibus }
+                    else -> busStop.arrivals
+                }
                 Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = VeloColors.Surface.copy(alpha = 0.98f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-                    border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = VeloColors.Surface.copy(alpha = 0.99f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
+                        // Authentic TTC Header
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = accentColor,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (isMetroStop) "M" else "🚌",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = if (isMetroStop) 20.sp else 19.sp
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "🚌 ${busStop.nameKa}",
+                                    text = busStop.nameKa,
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Bold,
                                     color = VeloColors.TextPrimary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                val metaParts = buildList {
-                                    busStop.stopCode?.let { add("ID $it") }
-                                    if (busStop.hasShelter) add("გადახურული")
-                                    if (busStop.hasBench) add("სკამი")
-                                    stopAir?.let { add("🌿 ჰაერი ~${it.cycling.score}/100") }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (!busStop.stopCode.isNullOrBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = VeloColors.SurfaceElevated
+                                        ) {
+                                            Text(
+                                                text = "ID ${busStop.stopCode}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = VeloColors.TextSecondary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    if (busStop.isTtcOfficial) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = Color(0xFF10B981).copy(alpha = 0.14f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                BlinkingLiveGreenDot(sizeDp = 7)
+                                                Text(
+                                                    text = "LIVE",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF059669)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    stopAir?.let {
+                                        Text(
+                                            text = "🌿 ${it.cycling.score}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = VeloColors.TextSecondary
+                                        )
+                                    }
                                 }
-                                if (metaParts.isNotEmpty()) {
-                                    Text(
-                                        text = metaParts.joinToString(" • "),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = VeloColors.TextSecondary
+                            }
+                            if (busStop.isTtcOfficial) {
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            isLoadingBusStop = true
+                                            val updated = BusStopService.fetchLiveArrivalsForStop(busStop)
+                                            if (focusedBusStop?.stopId == busStop.stopId) {
+                                                focusedBusStop = updated
+                                                nowEpochMs = System.currentTimeMillis()
+                                                isLoadingBusStop = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "განახლება",
+                                        tint = accentColor,
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
-                            IconButton(onClick = {
-                                focusedBusStop = null
-                                isLoadingBusStop = false
-                            }) {
+                            IconButton(
+                                onClick = {
+                                    focusedBusStop = null
+                                    isLoadingBusStop = false
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "დახურვა",
-                                    tint = VeloColors.TextSecondary
+                                    tint = VeloColors.TextSecondary,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
 
-                        if (isLoadingBusStop) {
+                        // Filter tabs when stop serves both buses & minibuses
+                        if (busStop.isTtcOfficial && hasBuses && hasMinibuses) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    0 to "ყველა (${busStop.arrivals.size})",
+                                    1 to "ავტობუსი",
+                                    2 to "მიკროავტობუსი"
+                                ).forEach { (idx, label) ->
+                                    val sel = busFilterTab == idx
+                                    val tabTint = when (idx) {
+                                        1 -> Color(0xFF00B38B)
+                                        2 -> Color(0xFF0033B4)
+                                        else -> VeloColors.AccentTeal
+                                    }
+                                    Surface(
+                                        onClick = { busFilterTab = idx },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (sel) tabTint.copy(alpha = 0.16f) else VeloColors.SurfaceElevated,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (sel) tabTint.copy(alpha = 0.65f) else VeloColors.Border
+                                        )
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (sel) tabTint else VeloColors.TextSecondary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isLoadingBusStop && busStop.arrivals.isEmpty() && busStop.routes.isEmpty()) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(vertical = 8.dp)
                             ) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = Color(0xFF0284C7)
+                                    color = accentColor
                                 )
                                 Text(
-                                    text = "იტვირთება ავტობუსების მარშრუტები...",
+                                    text = "იტვირთება TTC რეალური დროის ტაბლო...",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = VeloColors.TextSecondary
                                 )
                             }
+                        } else if (busStop.isTtcOfficial) {
+                            if (filteredArrivals.isEmpty()) {
+                                Text(
+                                    text = "ამ წუთას მოახლოებული ტრანსპორტი არ ფიქსირდება",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VeloColors.TextMuted,
+                                    modifier = Modifier.padding(vertical = 6.dp)
+                                )
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 220.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    filteredArrivals.forEach { arrival ->
+                                        val badgeBg = Color(arrival.colorHex)
+                                        val countdownText = BusStopService.formatLiveCountdownKa(
+                                            arrivalMinutes = arrival.arrivalMinutes,
+                                            elapsedSeconds = elapsedSec,
+                                            isRealtime = arrival.realtime
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(VeloColors.SurfaceElevated)
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            // Official TTC Route Number Badge
+                                            Surface(
+                                                shape = RoundedCornerShape(9.dp),
+                                                color = badgeBg
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = arrival.shortName,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                            // Destination + Vehicle Type
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = arrival.headsignKa,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = VeloColors.TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = (if (arrival.isMinibus) "მიკროავტობუსი" else "ავტობუსი") +
+                                                        if (arrival.realtime) " • GPS ლაივ" else " • განრიგი",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = VeloColors.TextMuted
+                                                )
+                                            }
+                                            // Live Countdown Pill with Blinking Green Indicator
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (arrival.realtime) {
+                                                    Color(0xFF10B981).copy(alpha = 0.14f)
+                                                } else {
+                                                    VeloColors.Surface
+                                                },
+                                                border = if (arrival.realtime) {
+                                                    BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.45f))
+                                                } else {
+                                                    BorderStroke(1.dp, VeloColors.Border)
+                                                }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    if (arrival.realtime) {
+                                                        BlinkingLiveGreenDot(sizeDp = 7)
+                                                    }
+                                                    Text(
+                                                        text = countdownText,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (arrival.realtime) {
+                                                            Color(0xFF059669)
+                                                        } else {
+                                                            VeloColors.TextSecondary
+                                                        },
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } else if (busStop.routes.isEmpty()) {
                             Text(
-                                text = "ამ გაჩერებაზე მარშრუტების ნომრები OSM ბაზაში ჯერ არ არის მითითებული",
+                                text = "ამ გაჩერებაზე მარშრუტების ნომრები ბაზაში არ მოიძებნა",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = VeloColors.TextMuted
                             )
                         } else {
-                            // Route number chips strip
+                            // Non-Tbilisi OSM fallback route list
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1860,68 +2145,18 @@ fun MapScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 busStop.routes.forEach { rt ->
-                                    val badgeColor = if (rt.isMinibus) Color(0xFFD97706) else Color(0xFF0284C7)
+                                    val badgeColor = if (rt.isMinibus) Color(0xFF0033B4) else Color(0xFF00B38B)
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = badgeColor.copy(alpha = 0.16f),
-                                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.5f))
-                                    ) {
-                                        Text(
-                                            text = "${if (rt.isMinibus) "🚐" else "🚌"} №${rt.ref}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isDark) badgeColor.copy(alpha = 0.95f) else badgeColor,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Scrollable route details list
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 138.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                busStop.routes.forEach { rt ->
-                                    val direction = when {
-                                        !rt.fromKa.isNullOrBlank() && !rt.toKa.isNullOrBlank() -> "${rt.fromKa} → ${rt.toKa}"
-                                        rt.nameKa.isNotBlank() -> rt.nameKa
-                                        else -> rt.vehicleTypeKa
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(VeloColors.SurfaceElevated)
-                                            .padding(horizontal = 9.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = badgeColor
                                     ) {
                                         Text(
                                             text = "№${rt.ref}",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (rt.isMinibus) Color(0xFFD97706) else Color(0xFF0284C7)
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                         )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = direction,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = VeloColors.TextPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (!rt.intervalKa.isNullOrBlank()) {
-                                                Text(
-                                                    text = "ინტერვალი: ${rt.intervalKa}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = VeloColors.TextMuted
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -1933,7 +2168,7 @@ fun MapScreen(
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(vertical = 8.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF0284C7),
+                                containerColor = accentColor,
                                 contentColor = Color.White
                             )
                         ) {
@@ -2373,5 +2608,158 @@ private fun createBadgeMarkerBitmap(
     canvas.drawRoundRect(rect, r, r, strokePaint)
     val textY = h / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
     canvas.drawText(label, w / 2f, textY, textPaint)
+    return bitmap
+}
+
+@Composable
+private fun BlinkingLiveGreenDot(sizeDp: Int = 8) {
+    val transition = rememberInfiniteTransition(label = "ttc_live_pulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 0.28f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ttc_dot_alpha"
+    )
+    Box(
+        modifier = Modifier.size((sizeDp + 6).dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size((sizeDp + 5).dp)
+                .clip(CircleShape)
+                .background(Color(0xFF10B981).copy(alpha = pulseAlpha * 0.42f))
+        )
+        Box(
+            modifier = Modifier
+                .size(sizeDp.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF10B981).copy(alpha = 0.45f + pulseAlpha * 0.55f))
+        )
+    }
+}
+
+private fun createTtcStopPinBitmap(
+    context: android.content.Context,
+    isMetro: Boolean,
+    isSelected: Boolean
+): Bitmap {
+    val density = context.resources.displayMetrics.density
+    val w = ((if (isSelected) 38 else 30) * density).toInt()
+    val h = ((if (isSelected) 46 else 36) * density).toInt()
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    val cx = w / 2f
+    val circleR = w * 0.37f
+    val cy = circleR + 3f * density
+    val tipY = h - 2f * density
+
+    val pinFillColor = when {
+        isMetro && isSelected -> android.graphics.Color.parseColor("#991B1B")
+        isMetro -> android.graphics.Color.parseColor("#DC2626")
+        isSelected -> android.graphics.Color.parseColor("#0F172A")
+        else -> android.graphics.Color.parseColor("#00B38B")
+    }
+    val ringColor = if (isSelected) {
+        if (isMetro) android.graphics.Color.parseColor("#FCA5A5") else android.graphics.Color.parseColor("#34D399")
+    } else {
+        android.graphics.Color.WHITE
+    }
+
+    // Crisp teardrop silhouette path
+    val pointerPath = Path().apply {
+        moveTo(cx - circleR * 0.62f, cy + circleR * 0.68f)
+        lineTo(cx, tipY)
+        lineTo(cx + circleR * 0.62f, cy + circleR * 0.68f)
+        close()
+    }
+
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ringColor
+        style = Paint.Style.FILL
+        setShadowLayer(2.5f * density, 0f, 1.5f * density, android.graphics.Color.argb(90, 15, 23, 42))
+    }
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = pinFillColor
+        style = Paint.Style.FILL
+    }
+
+    // Outer white / highlight border
+    canvas.drawPath(pointerPath, shadowPaint)
+    canvas.drawCircle(cx, cy, circleR + 2.2f * density, shadowPaint)
+
+    // Inner TTC colored teardrop
+    val innerTipPath = Path().apply {
+        moveTo(cx - circleR * 0.50f, cy + circleR * 0.60f)
+        lineTo(cx, tipY - 2.4f * density)
+        lineTo(cx + circleR * 0.50f, cy + circleR * 0.60f)
+        close()
+    }
+    canvas.drawPath(innerTipPath, fillPaint)
+    canvas.drawCircle(cx, cy, circleR, fillPaint)
+
+    val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.FILL
+    }
+
+    if (isMetro) {
+        val mPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textSize = circleR * 1.25f
+            textAlign = Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+        val textY = cy - (mPaint.descent() + mPaint.ascent()) / 2f
+        canvas.drawText("M", cx, textY, mPaint)
+    } else {
+        // Sharp vector bus front silhouette
+        val bw = circleR * 1.06f
+        val bh = circleR * 1.02f
+        val left = cx - bw / 2f
+        val top = cy - bh / 2f - 0.5f * density
+        val bodyRect = RectF(left, top, left + bw, top + bh * 0.86f)
+        canvas.drawRoundRect(bodyRect, 2.5f * density, 2.5f * density, whitePaint)
+
+        // Windshield cutout
+        val winPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pinFillColor
+            style = Paint.Style.FILL
+        }
+        val winRect = RectF(
+            left + bw * 0.14f,
+            top + bh * 0.14f,
+            left + bw * 0.86f,
+            top + bh * 0.52f
+        )
+        canvas.drawRoundRect(winRect, 1.2f * density, 1.2f * density, winPaint)
+
+        // Headlights
+        val lightR = bw * 0.09f
+        canvas.drawCircle(left + bw * 0.25f, top + bh * 0.69f, lightR, winPaint)
+        canvas.drawCircle(left + bw * 0.75f, top + bh * 0.69f, lightR, winPaint)
+
+        // Wheels
+        val wheelW = bw * 0.20f
+        val wheelTop = top + bh * 0.82f
+        val wheelBottom = top + bh * 1.02f
+        canvas.drawRoundRect(
+            RectF(left + bw * 0.14f, wheelTop, left + bw * 0.14f + wheelW, wheelBottom),
+            1.0f * density,
+            1.0f * density,
+            whitePaint
+        )
+        canvas.drawRoundRect(
+            RectF(left + bw * 0.86f - wheelW, wheelTop, left + bw * 0.86f, wheelBottom),
+            1.0f * density,
+            1.0f * density,
+            whitePaint
+        )
+    }
+
     return bitmap
 }

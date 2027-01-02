@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.LinkedHashMap
 import kotlin.math.roundToInt
@@ -19,44 +20,111 @@ data class BusRouteInfo(
     val intervalKa: String?
 )
 
+data class LiveBusArrival(
+    val shortName: String,
+    val colorHex: Long,
+    val headsignKa: String,
+    val isMinibus: Boolean,
+    val realtime: Boolean,
+    val arrivalMinutes: Int,
+    val scheduledMinutes: Int?
+)
+
 data class BusStopInfo(
-    val osmId: Long,
+    val stopId: String,
     val nameKa: String,
     val stopCode: String?,
     val lat: Double,
     val lon: Double,
+    val vehicleMode: String = "BUS",
+    val isTtcOfficial: Boolean = false,
     val distanceM: Int = 0,
+    val arrivals: List<LiveBusArrival> = emptyList(),
     val routes: List<BusRouteInfo> = emptyList(),
     val hasShelter: Boolean = false,
-    val hasBench: Boolean = false
+    val hasBench: Boolean = false,
+    val fetchedAtMs: Long = 0L
 )
 
 object BusStopService {
 
-    private val ENDPOINTS = listOf(
+    private const val TTC_BASE_URL = "https://transit.ttc.com.ge/pis-gateway/api/v2"
+    private const val TTC_API_KEY = "c0a2f304-551a-4d08-b8df-2c53ecd57f9f"
+    private const val TTC_STOPS_TTL_MS = 6L * 60L * 60L * 1000L // 6 hours
+
+    private val OVERPASS_ENDPOINTS = listOf(
         "https://overpass-api.de/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter"
     )
 
-    private const val CACHE_TTL_MS = 10 * 60 * 1000L
-    private const val MAX_CACHE_ENTRIES = 30
+    private const val OSM_CACHE_TTL_MS = 10 * 60 * 1000L
+    private const val MAX_OSM_CACHE_ENTRIES = 30
 
-    private data class CacheEntry(val timestampMs: Long, val stops: List<BusStopInfo>)
+    private data class OsmCacheEntry(val timestampMs: Long, val stops: List<BusStopInfo>)
 
-    private val gridCache = object : LinkedHashMap<String, CacheEntry>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean {
-            return size > MAX_CACHE_ENTRIES
+    @Volatile
+    private var cachedTtcStops: List<BusStopInfo>? = null
+
+    @Volatile
+    private var cachedTtcStopsAtMs: Long = 0L
+
+    private val osmGridCache = object : LinkedHashMap<String, OsmCacheEntry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, OsmCacheEntry>?): Boolean {
+            return size > MAX_OSM_CACHE_ENTRIES
         }
     }
 
+    fun isInTbilisiMetroArea(lat: Double, lon: Double): Boolean {
+        return lat in 41.55..41.90 && lon in 44.55..45.10
+    }
+
+    fun formatLiveCountdownKa(
+        arrivalMinutes: Int,
+        elapsedSeconds: Long,
+        isRealtime: Boolean
+    ): String {
+        val safeElapsed = elapsedSeconds.coerceAtLeast(0L)
+        val remainingSec = (arrivalMinutes * 60L - safeElapsed).coerceAtLeast(0L)
+        if (!isRealtime) {
+            val mins = (remainingSec / 60L).coerceAtLeast(0L)
+            return if (mins <= 0L) "< 1 წთ" else "~$mins წთ"
+        }
+        return when {
+            remainingSec <= 15L -> "ახლა"
+            remainingSec < 60L -> "$remainingSec წმ"
+            remainingSec < 10L * 60L -> {
+                val mins = remainingSec / 60L
+                val secs = remainingSec % 60L
+                String.format("%d წთ %02d წმ", mins, secs)
+            }
+            else -> "${remainingSec / 60L} წთ"
+        }
+    }
+
+    private fun executeTtcGet(url: String): String? {
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("X-Api-Key", TTC_API_KEY)
+                .header("Accept", "application/json")
+                .header("User-Agent", "ihaeri/4.2 (Android)")
+                .build()
+            SafeHttpClient.apiClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body?.string()?.takeIf { it.length <= 4 * 1024 * 1024 }
+            }
+        }.getOrNull()
+    }
+
     private fun executeOverpass(query: String): String? {
-        for (endpoint in ENDPOINTS) {
+        for (endpoint in OVERPASS_ENDPOINTS) {
             val result = runCatching {
                 val form = FormBody.Builder().add("data", query).build()
                 val req = Request.Builder()
                     .url(endpoint)
                     .post(form)
-                    .header("User-Agent", "ihaeri/4.1 (Android)")
+                    .header("User-Agent", "ihaeri/4.2 (Android)")
                     .header("Accept", "application/json")
                     .build()
                 SafeHttpClient.apiClient.newCall(req).execute().use { resp ->
@@ -69,17 +137,47 @@ object BusStopService {
         return null
     }
 
+    suspend fun loadAllTtcStops(forceRefresh: Boolean = false): List<BusStopInfo> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val cached = cachedTtcStops
+        if (!forceRefresh && cached != null && cached.isNotEmpty() && now - cachedTtcStopsAtMs < TTC_STOPS_TTL_MS) {
+            return@withContext cached
+        }
+        val raw = executeTtcGet("$TTC_BASE_URL/stops?locale=ka") ?: return@withContext cached.orEmpty()
+        val parsed = parseTtcStopsJson(raw)
+        if (parsed.isNotEmpty()) {
+            cachedTtcStops = parsed
+            cachedTtcStopsAtMs = now
+        }
+        parsed
+    }
+
     suspend fun fetchNearbyBusStops(
         lat: Double,
         lon: Double,
-        radiusM: Int = 750
+        radiusM: Int = 650
     ): List<BusStopInfo> = withContext(Dispatchers.IO) {
         if (!SafeHttpClient.isValidGeoCoord(lat, lon)) return@withContext emptyList()
+
+        // Use exact official TTC stops inside Tbilisi metro area
+        if (isInTbilisiMetroArea(lat, lon)) {
+            val allStops = loadAllTtcStops()
+            if (allStops.isNotEmpty()) {
+                return@withContext allStops.mapNotNull { stop ->
+                    val distM = (AirInterpolator.haversineKm(lat, lon, stop.lat, stop.lon) * 1000.0).roundToInt()
+                    if (distM <= radiusM) stop.copy(distanceM = distM) else null
+                }
+                    .sortedBy { it.distanceM }
+                    .take(45)
+            }
+        }
+
+        // Fallback to OpenStreetMap Overpass API outside Tbilisi (or if TTC unreachable)
         val key = "${(lat * 250.0).roundToInt()}_${(lon * 250.0).roundToInt()}"
         val now = System.currentTimeMillis()
-        synchronized(gridCache) {
-            val cached = gridCache[key]
-            if (cached != null && now - cached.timestampMs < CACHE_TTL_MS) {
+        synchronized(osmGridCache) {
+            val cached = osmGridCache[key]
+            if (cached != null && now - cached.timestampMs < OSM_CACHE_TTL_MS) {
                 return@withContext cached.stops
             }
         }
@@ -87,16 +185,54 @@ object BusStopService {
         val query = "[out:json][timeout:10];(" +
             "node(around:$radiusM,$lat,$lon)[\"highway\"=\"bus_stop\"];" +
             "node(around:$radiusM,$lat,$lon)[\"public_transport\"=\"platform\"][\"bus\"=\"yes\"];" +
-            ");out body 80;"
+            ");out body 60;"
 
         val raw = executeOverpass(query) ?: return@withContext emptyList()
         val parsed = parseOverpassNearbyJson(raw, lat, lon)
         if (parsed.isNotEmpty()) {
-            synchronized(gridCache) {
-                gridCache[key] = CacheEntry(now, parsed)
+            synchronized(osmGridCache) {
+                osmGridCache[key] = OsmCacheEntry(now, parsed)
             }
         }
         parsed
+    }
+
+    suspend fun fetchLiveArrivalsForStop(stop: BusStopInfo): BusStopInfo = withContext(Dispatchers.IO) {
+        if (stop.isTtcOfficial) {
+            val url = "$TTC_BASE_URL/stops/${stop.stopId}/arrival-times?locale=ka&ignoreScheduledArrivalTimes=false"
+            val raw = executeTtcGet(url) ?: return@withContext stop
+            val arrivals = parseTtcArrivalTimesJson(raw)
+            return@withContext stop.copy(
+                arrivals = arrivals,
+                fetchedAtMs = System.currentTimeMillis()
+            )
+        } else {
+            val osmId = stop.stopId.removePrefix("osm:").toLongOrNull()
+            return@withContext fetchBusStopDetails(stop.lat, stop.lon, osmId) ?: stop
+        }
+    }
+
+    suspend fun findClosestStopAtPoint(
+        lat: Double,
+        lon: Double,
+        maxRadiusM: Int = 40
+    ): BusStopInfo? = withContext(Dispatchers.IO) {
+        if (!SafeHttpClient.isValidGeoCoord(lat, lon)) return@withContext null
+
+        if (isInTbilisiMetroArea(lat, lon)) {
+            val allStops = loadAllTtcStops()
+            if (allStops.isNotEmpty()) {
+                val match = allStops
+                    .map { it to (AirInterpolator.haversineKm(lat, lon, it.lat, it.lon) * 1000.0).roundToInt() }
+                    .filter { it.second <= maxRadiusM }
+                    .minByOrNull { it.second }
+                if (match != null) {
+                    return@withContext fetchLiveArrivalsForStop(match.first.copy(distanceM = match.second))
+                }
+            }
+        }
+
+        fetchBusStopDetails(lat, lon, stopOsmId = null, maxRadiusM = maxRadiusM)
     }
 
     suspend fun fetchBusStopDetails(
@@ -125,6 +261,82 @@ object BusStopService {
 
         val raw = executeOverpass(query) ?: return@withContext null
         parseOverpassDetailsJson(raw, lat, lon)
+    }
+
+    internal fun parseTtcStopsJson(jsonStr: String): List<BusStopInfo> {
+        val arr = runCatching { JSONArray(jsonStr) }.getOrNull() ?: return emptyList()
+        val result = ArrayList<BusStopInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id").trim()
+            val name = obj.optString("name").trim()
+            val lat = obj.optDouble("lat", Double.NaN)
+            val lon = obj.optDouble("lon", Double.NaN)
+            if (id.isBlank() || name.isBlank() || !SafeHttpClient.isValidGeoCoord(lat, lon)) continue
+            val mode = obj.optString("vehicleMode", "BUS").trim().uppercase().ifBlank { "BUS" }
+            if (mode == "GONDOLA") continue
+            val code = if (obj.isNull("code")) null else obj.optString("code").trim().ifBlank { null }
+            result.add(
+                BusStopInfo(
+                    stopId = id,
+                    nameKa = name,
+                    stopCode = code,
+                    lat = lat,
+                    lon = lon,
+                    vehicleMode = mode,
+                    isTtcOfficial = true
+                )
+            )
+        }
+        return result
+    }
+
+    internal fun parseTtcArrivalTimesJson(jsonStr: String): List<LiveBusArrival> {
+        val arr = runCatching { JSONArray(jsonStr) }.getOrNull() ?: return emptyList()
+        val list = ArrayList<LiveBusArrival>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val shortName = obj.optString("shortName").trim()
+            if (shortName.isBlank()) continue
+            val colorClean = obj.optString("color").trim().removePrefix("#")
+            val isMinibus = colorClean.equals("0033B4", ignoreCase = true) ||
+                (shortName.filter { it.isDigit() }.toIntOrNull()?.let { it in 400..599 } == true)
+            val parsedRgb = if (colorClean.length == 6) {
+                colorClean.toLongOrNull(16)?.let { 0xFF000000L or it }
+            } else {
+                null
+            }
+            val colorHex = parsedRgb ?: if (isMinibus) 0xFF0033B4L else 0xFF00B38BL
+            val headsign = obj.optString("headsign").trim()
+            val realtime = obj.optBoolean("realtime", false)
+            val rtMin = obj.optInt("realtimeArrivalMinutes", -1)
+            val schedMin = if (obj.isNull("scheduledArrivalMinutes")) null else obj.optInt("scheduledArrivalMinutes", -1)
+            val effectiveMin = when {
+                realtime && rtMin >= 0 -> rtMin
+                schedMin != null && schedMin >= 0 -> schedMin
+                rtMin >= 0 -> rtMin
+                else -> 0
+            }
+            list.add(
+                LiveBusArrival(
+                    shortName = shortName,
+                    colorHex = colorHex,
+                    headsignKa = headsign.ifBlank { if (isMinibus) "მიკროავტობუსი" else "ავტობუსი" },
+                    isMinibus = isMinibus,
+                    realtime = realtime,
+                    arrivalMinutes = effectiveMin,
+                    scheduledMinutes = schedMin
+                )
+            )
+        }
+        return list.sortedWith(
+            compareBy<LiveBusArrival>(
+                { it.arrivalMinutes },
+                { if (it.realtime) 0 else 1 },
+                { it.shortName.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 9999 },
+                { it.shortName }
+            )
+        )
     }
 
     internal fun parseOverpassNearbyJson(
@@ -164,11 +376,13 @@ object BusStopService {
             val distM = (AirInterpolator.haversineKm(queryLat, queryLon, lat, lon) * 1000.0).roundToInt()
             stops.add(
                 BusStopInfo(
-                    osmId = el.optLong("id"),
+                    stopId = "osm:${el.optLong("id")}",
                     nameKa = nameKa,
                     stopCode = code,
                     lat = lat,
                     lon = lon,
+                    vehicleMode = "BUS",
+                    isTtcOfficial = false,
                     distanceM = distM,
                     routes = sortRoutes(quickRoutes),
                     hasShelter = tags.optString("shelter") == "yes",
@@ -207,11 +421,13 @@ object BusStopService {
                         }
                         val code = tags.optString("ref").ifBlank { tags.optString("local_ref") }.ifBlank { null }
                         bestNode = BusStopInfo(
-                            osmId = el.optLong("id"),
+                            stopId = "osm:${el.optLong("id")}",
                             nameKa = nameKa,
                             stopCode = code,
                             lat = lat,
                             lon = lon,
+                            vehicleMode = "BUS",
+                            isTtcOfficial = false,
                             distanceM = distM,
                             hasShelter = tags.optString("shelter") == "yes",
                             hasBench = tags.optString("bench") == "yes"
@@ -234,7 +450,6 @@ object BusStopService {
                         operatorKa = tags.optString("operator").trim().ifBlank { null },
                         intervalKa = tags.optString("interval").trim().ifBlank { null }
                     )
-                    // Prefer relation with richer from/to metadata if ref already seen
                     val existing = routeByRef[ref]
                     if (existing == null || (existing.fromKa == null && info.fromKa != null)) {
                         routeByRef[ref] = info
@@ -245,7 +460,6 @@ object BusStopService {
 
         val stop = bestNode ?: return null
 
-        // Merge fallback route_ref numbers from stop node tags when relation is absent
         extractRouteRefNumbers(bestNodeTags.optString("route_ref")).forEach { ref ->
             if (!routeByRef.containsKey(ref)) {
                 val isMini = isMinibusRef(ref, "")
