@@ -337,7 +337,7 @@ fun GuideAndUpdateScreen(
                                 color = VeloColors.TextPrimary
                             )
                             Text(
-                                text = "ტემპერატურის ვარდნა/მატება, ქარი, წვიმა და ჰაერის ცვლილება",
+                                text = "მხოლოდ ჰაერის ხარისხის ან ტემპერატურის ცვლილებისას",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = VeloColors.TextSecondary
                             )
@@ -357,15 +357,13 @@ fun GuideAndUpdateScreen(
                         }
                     }
 
-                    val monitorRunning by AirMonitorService.isRunning.collectAsStateWithLifecycle()
-                    val lastCheckKa by AirMonitorService.lastCheckKa.collectAsStateWithLifecycle()
-
+                    val monitorActive = alertSettings.popupsEnabled && hasNotifPerm
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (monitorRunning) Color(0xFF10B981).copy(alpha = 0.12f) else VeloColors.SurfaceElevated,
+                        color = if (monitorActive) Color(0xFF10B981).copy(alpha = 0.12f) else VeloColors.SurfaceElevated,
                         border = BorderStroke(
                             1.dp,
-                            if (monitorRunning) Color(0xFF10B981).copy(alpha = 0.4f) else VeloColors.Border
+                            if (monitorActive) Color(0xFF10B981).copy(alpha = 0.4f) else VeloColors.Border
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -378,17 +376,16 @@ fun GuideAndUpdateScreen(
                                 modifier = Modifier
                                     .size(9.dp)
                                     .clip(CircleShape)
-                                    .background(if (monitorRunning) Color(0xFF10B981) else VeloColors.TextMuted)
+                                    .background(if (monitorActive) Color(0xFF10B981) else VeloColors.TextMuted)
                             )
                             Text(
-                                text = if (monitorRunning) {
-                                    "ცოცხალი მონიტორინგი ჩართულია (ყოველ 1 წთ + 15 წთ ფონური)" +
-                                        if (lastCheckKa.isNotBlank()) " • ბოლო: $lastCheckKa" else ""
+                                text = if (monitorActive) {
+                                    "ფონური შემოწმება აქტიურია (მუდმივი ბანერის გარეშე) — შეტყობინება მოვა მხოლოდ ჰაერის ან ტემპერატურის ცვლილებისას"
                                 } else {
-                                    "ფონური ლაივ პროცესი გამორთულია"
+                                    "შეტყობინებები გამორთულია"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (monitorRunning) Color(0xFF047857) else VeloColors.TextSecondary
+                                color = if (monitorActive) Color(0xFF047857) else VeloColors.TextSecondary
                             )
                         }
                     }
@@ -399,19 +396,13 @@ fun GuideAndUpdateScreen(
                         onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(popupsEnabled = it)) }
                     )
                     AlertSwitchRow(
-                        title = "ფონური ლაივ პროცესი (მუდმივი შემოწმება)",
-                        checked = alertSettings.backgroundMonitorEnabled,
-                        enabled = alertSettings.popupsEnabled,
-                        onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(backgroundMonitorEnabled = it)) }
-                    )
-                    AlertSwitchRow(
-                        title = "ტემპერატურის ვარდნა / მატება (±2°C)",
+                        title = "ტემპერატურის ცვლილება (±1.5°C)",
                         checked = alertSettings.tempAlertsEnabled,
                         enabled = alertSettings.popupsEnabled,
                         onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(tempAlertsEnabled = it)) }
                     )
                     AlertSwitchRow(
-                        title = "ჰაერის ხარისხის ცვლილება (ქულა / PM2.5)",
+                        title = "ჰაერის ხარისხის ცვლილება (US AQI / PM2.5)",
                         checked = alertSettings.airAlertsEnabled,
                         enabled = alertSettings.popupsEnabled,
                         onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(airAlertsEnabled = it)) }

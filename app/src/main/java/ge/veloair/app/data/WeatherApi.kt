@@ -359,8 +359,8 @@ object WeatherApi {
     ): List<ChangeAlert> {
         val alerts = mutableListOf<ChangeAlert>()
 
-        if (tempAlertsEnabled && weather != null) {
-            if (prevTempC != null && abs(weather.temperatureC - prevTempC) >= 2.0) {
+        if (tempAlertsEnabled && sameLocation && weather != null) {
+            if (prevTempC != null && abs(weather.temperatureC - prevTempC) >= 1.5) {
                 val diff = weather.temperatureC - prevTempC
                 val isDrop = diff < 0
                 alerts.add(
@@ -374,54 +374,14 @@ object WeatherApi {
                         } else {
                             "აირჩიეთ მსუბუქი სუნთქვადი ტანსაცმელი და თან იქონიეთ წყალი."
                         },
-                        severity = if (abs(diff) >= 4.0) AlertSeverity.CRITICAL else AlertSeverity.WARNING
-                    )
-                )
-            } else if (abs(weather.tempDeltaNext3h) >= 3.0) {
-                val isDrop = weather.tempDeltaNext3h < 0
-                alerts.add(
-                    ChangeAlert(
-                        id = if (isDrop) "temp_forecast_drop" else "temp_forecast_rise",
-                        titleKa = if (isDrop) {
-                            "მოსალოდნელია ტემპერატურის ვარდნა (${String.format("%.1f", weather.tempDeltaNext3h)}°C)"
-                        } else {
-                            "მოსალოდნელია დათბობა (+${String.format("%.1f", weather.tempDeltaNext3h)}°C)"
-                        },
-                        messageKa = "მომდევნო 3 საათში ტემპერატურა შეიცვლება ${String.format("%.1f", weather.temperatureC)}°C-დან ${String.format("%.1f", weather.temperatureC + weather.tempDeltaNext3h)}°C-მდე.",
-                        adviceKa = if (isDrop) {
-                            "თუ საღამომდე რჩებით გარეთ ან აღმართზე მიდიხართ (მაგ: ლისი/კოჯორი), თბილი ქურთუკი წაიღეთ."
-                        } else {
-                            "გათვალისწინეთ დათბობა გასვლის დაგეგმვისას."
-                        },
-                        severity = AlertSeverity.WARNING
-                    )
-                )
-            }
-
-            if (weather.windKmh >= 26.0) {
-                alerts.add(
-                    ChangeAlert(
-                        id = "wind_high",
-                        titleKa = "ძლიერი ქარი (${weather.windKmh.toInt()} კმ/სთ)",
-                        messageKa = "ქარის სიჩქარე მაღალია. ღია სივრცეებსა და ხიდებზე გვერდითი ქარი იგრძნობა.",
-                        adviceKa = "ველოთი სიფრთხილით იმოძრავეთ დაშვებებზე; ფეხით სეირნობისას მოერიდეთ მტვრიან ადგილებს.",
-                        severity = AlertSeverity.WARNING
-                    )
-                )
-            } else if (weather.rainNext3hMm >= 1.0) {
-                alerts.add(
-                    ChangeAlert(
-                        id = "rain_forecast",
-                        titleKa = "მოსალოდნელია ნალექი",
-                        messageKa = "მომდევნო 3 საათში პროგნოზირებულია წვიმა (${String.format("%.1f", weather.rainNext3hMm)} მმ).",
-                        adviceKa = "წაიღეთ საწვიმარი; სველი ასფალტი ველოსიპედისთვის სრიალაა — შეამცირეთ სიჩქარე მოსახვევებში.",
-                        severity = AlertSeverity.INFO
+                        severity = if (abs(diff) >= 4.0) AlertSeverity.CRITICAL else AlertSeverity.WARNING,
+                        emoji = if (isDrop) "🥶" else "🌡️"
                     )
                 )
             }
         }
 
-        if (airAlertsEnabled && station != null) {
+        if (airAlertsEnabled && sameLocation && station != null) {
             val usAqiRes = UsAqiCalculator.computeForStation(
                 station = station,
                 fallbackOpenMeteoAqi = weather?.openMeteoUsAqi,
@@ -434,7 +394,7 @@ object WeatherApi {
             val pmNote = curPm25?.let { " • PM2.5: ${String.format("%.1f", it)} მკგ/მ³" } ?: ""
             val hasPrev = prevAirScore != null && prevAirScore > 0 && prevAirScore != curAqi
 
-            if (sameLocation && prevAqiRank != null && prevAqiRank > 0 && curRank > 0 && curRank != prevAqiRank) {
+            if (prevAqiRank != null && prevAqiRank > 0 && curRank > 0 && curRank != prevAqiRank) {
                 val deltaStr = if (hasPrev) " ($prevAirScore → $curAqi)" else ""
                 alerts.add(
                     ChangeAlert(
@@ -448,7 +408,7 @@ object WeatherApi {
                         emoji = spec.emoji
                     )
                 )
-            } else if (sameLocation && hasPrev) {
+            } else if (hasPrev) {
                 alerts.add(
                     ChangeAlert(
                         id = "aqi_score_${station.code}_$curAqi",
@@ -461,7 +421,7 @@ object WeatherApi {
                         emoji = spec.emoji
                     )
                 )
-            } else if (sameLocation && prevPm25 != null && curPm25 != null && abs(curPm25 - prevPm25) >= 2.0) {
+            } else if (prevPm25 != null && curPm25 != null && abs(curPm25 - prevPm25) >= 2.0) {
                 val rose = curPm25 > prevPm25
                 val pmEmoji = if (rose) "🌫️" else "✨"
                 alerts.add(
@@ -471,19 +431,6 @@ object WeatherApi {
                         messageKa = "${station.displayName()} • ${usAqiRes.category.labelKa}",
                         adviceKa = spec.recommendationKa,
                         severity = if (rose) AlertSeverity.WARNING else AlertSeverity.INFO,
-                        score = curAqi,
-                        prevScore = prevAirScore,
-                        emoji = spec.emoji
-                    )
-                )
-            } else if (curAqi >= 101) {
-                alerts.add(
-                    ChangeAlert(
-                        id = "aqi_high_${station.code}_$curAqi",
-                        titleKa = "${spec.emoji} $curAqi US AQI • ${usAqiRes.category.labelKa}",
-                        messageKa = "${station.displayName()}$pmNote",
-                        adviceKa = spec.recommendationKa,
-                        severity = spec.severity,
                         score = curAqi,
                         prevScore = prevAirScore,
                         emoji = spec.emoji

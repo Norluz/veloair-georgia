@@ -224,11 +224,15 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncBackgroundMonitor(context: Context) {
+        // Always stop the permanent silent foreground status notification;
+        // rely on silent WorkManager + foreground 30s checks so notifications appear ONLY on air/temp changes!
+        AirMonitorService.stop(context)
+        AirMonitorService.cancelStatusNotification(context)
         val s = _uiState.value.alertSettings
-        if (s.popupsEnabled && s.backgroundMonitorEnabled && VeloNotificationHelper.hasNotificationPermission(context)) {
-            AirMonitorService.start(context)
+        if (s.popupsEnabled && VeloNotificationHelper.hasNotificationPermission(context)) {
+            VeloNotificationHelper.schedulePeriodicChecks(context)
         } else {
-            AirMonitorService.stop(context)
+            VeloNotificationHelper.cancelPeriodicChecks(context)
         }
     }
 

@@ -750,4 +750,56 @@ class SecurityAndResilienceTest {
         assertTrue(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("aqi_score_GPS_72", "aqi_score_GPS_55", now - 2 * min, now))
         assertFalse(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("aqi_score_GPS_72", "aqi_score_GPS_55", now - 6 * min, now))
     }
+
+    @Test
+    fun detectAlertsFiresStrictlyOnAirOrTemperatureChangesOnly() {
+        val map = mapOf(
+            PollutantType.PM25 to PollutantReading(PollutantType.PM25, 45.0, null, AqiLevel.POOR, emptyList())
+        )
+        val c = CyclingAdvisor.assess(map)
+        val w = WalkingAdvisor.assess(map, c.bestWindowKa)
+        val highStaticStation = StationData(1, "GPS", 0, "ჩემი ლოკაცია", "ვაკე", 41.7, 44.76, 450, map, AqiLevel.POOR, null, c, w)
+        val curAqi = UsAqiCalculator.computeForStation(highStaticStation).aqi
+
+        val noisyUnchangedWeather = WeatherSnapshot(
+            temperatureC = 10.4,
+            feelsLikeC = 8.0,
+            humidityPct = 85,
+            windKmh = 35.0,
+            weatherCode = 63,
+            conditionKa = "წვიმა",
+            tempDeltaNext3h = -5.0,
+            tempDeltaPast3h = 0.0,
+            rainNext3hMm = 5.0,
+            observedAtKa = "16:00"
+        )
+        // NO real air or temperature change -> MUST return empty even with wind, rain, forecast drop & high static AQI!
+        val none = WeatherApi.detectAlerts(
+            weather = noisyUnchangedWeather,
+            prevTempC = 10.0,
+            station = highStaticStation,
+            prevAqiRank = AqiLevel.POOR.rank,
+            tempAlertsEnabled = true,
+            airAlertsEnabled = true,
+            prevAirScore = curAqi,
+            prevPm25 = 45.0,
+            sameLocation = true
+        )
+        assertTrue("Expected zero alerts when air & temp unchanged, got ${none.map { it.id }}", none.isEmpty())
+
+        // Actual temperature drop >= 1.5°C -> MUST fire 1 temp_live alert
+        val tempDrop = WeatherApi.detectAlerts(
+            weather = noisyUnchangedWeather.copy(temperatureC = 10.0),
+            prevTempC = 12.0,
+            station = highStaticStation,
+            prevAqiRank = AqiLevel.POOR.rank,
+            tempAlertsEnabled = true,
+            airAlertsEnabled = true,
+            prevAirScore = curAqi,
+            prevPm25 = 45.0,
+            sameLocation = true
+        )
+        assertEquals(1, tempDrop.size)
+        assertTrue(tempDrop.first().id.startsWith("temp_live_"))
+    }
 }

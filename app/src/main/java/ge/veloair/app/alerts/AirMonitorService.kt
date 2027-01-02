@@ -141,10 +141,18 @@ class AirMonitorService : Service() {
             }
         }
 
+        fun cancelStatusNotification(context: Context) {
+            runCatching {
+                val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(NOTIF_ID)
+            }
+        }
+
         fun stop(context: Context) {
             runCatching {
                 context.applicationContext.stopService(Intent(context.applicationContext, AirMonitorService::class.java))
             }
+            cancelStatusNotification(context)
             _isRunning.value = false
         }
     }

@@ -49,10 +49,10 @@ object VeloNotificationHelper {
 
             val alertChannel = NotificationChannel(
                 CHANNEL_ID,
-                "ჰაერისა და ამინდის ცვლილებები (Popup)",
+                "ჰაერისა და ტემპერატურის ცვლილებები",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "მნიშვნელოვანი Popup შეტყობინებები ჰაერის ქულის, PM2.5-ის, ტემპერატურის, ქარისა და წვიმის ცვლილებისას."
+                description = "შეტყობინებები მხოლოდ ჰაერის ხარისხის ან ტემპერატურის ცვლილებისას."
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 220, 120, 220)
                 enableLights(true)
@@ -61,17 +61,8 @@ object VeloNotificationHelper {
             }
             nm.createNotificationChannel(alertChannel)
 
-            val statusChannel = NotificationChannel(
-                MONITOR_CHANNEL_ID,
-                "ცოცხალი მონიტორინგის სტატუსი",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "ჩუმი სტატუსი ფონური ჰაერის მონიტორინგისთვის."
-                setShowBadge(false)
-                enableVibration(false)
-                setSound(null, null)
-            }
-            nm.createNotificationChannel(statusChannel)
+            // Remove old permanent silent monitoring status channel if present
+            runCatching { nm.deleteNotificationChannel(MONITOR_CHANNEL_ID) }
         }
     }
 
@@ -167,6 +158,10 @@ object VeloNotificationHelper {
             ExistingPeriodicWorkPolicy.UPDATE,
             request
         )
+    }
+
+    fun cancelPeriodicChecks(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
     }
 
     suspend fun runSingleMonitorCheck(context: Context, playSound: Boolean): Pair<ChangeAlert?, StationData?> {
