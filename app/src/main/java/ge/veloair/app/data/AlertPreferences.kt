@@ -93,7 +93,7 @@ class AlertPreferences(context: Context) {
         val lastId = prefs.getString(KEY_LAST_ALERT_ID, null)
         val lastTime = prefs.getLong(KEY_LAST_ALERT_TS, 0L)
         val elapsedMs = System.currentTimeMillis() - lastTime
-        return lastId == alertId && elapsedMs < 20 * 60 * 1000L // 20 min dedup so real swings are never swallowed
+        return lastId == alertId && elapsedMs < 3 * 60 * 1000L // 3 min dedup so every new score change pops up immediately
     }
 
     fun markAlertShown(alertId: String) {

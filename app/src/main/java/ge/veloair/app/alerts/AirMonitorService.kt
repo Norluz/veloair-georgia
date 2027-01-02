@@ -65,7 +65,8 @@ class AirMonitorService : Service() {
                     }
 
                     val statusText = if (station != null) {
-                        "ქულა: ${station.cycling.score}/100 (${station.overallLevel.shortKa}) • შემოწმდა $checkedAt"
+                        val spec = ge.veloair.app.data.WeatherApi.airCategorySpec(station.cycling.score, station.overallLevel)
+                        "${spec.emoji} ${station.cycling.score}/100 (${spec.categoryKa}) • $checkedAt"
                     } else {
                         "მონიტორინგი აქტიურია • შემოწმდა $checkedAt"
                     }
@@ -119,7 +120,7 @@ class AirMonitorService : Service() {
 
     companion object {
         private const val NOTIF_ID = 9001
-        private const val CHECK_INTERVAL_MS = 120_000L // Every 2 minutes
+        private const val CHECK_INTERVAL_MS = 60_000L // Every 1 minute continuous check
         private const val ACTION_STOP = "ge.veloair.app.ACTION_STOP_MONITOR"
 
         private val _isRunning = MutableStateFlow(false)

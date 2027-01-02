@@ -97,6 +97,7 @@ data class AirUiState(
     val updateState: UpdateUiState = UpdateUiState(),
     val weather: WeatherSnapshot? = null,
     val activeAlertPopup: ChangeAlert? = null,
+    val recentScorePopup: ChangeAlert? = null,
     val alertSettings: AlertSettings = AlertSettings(),
     val userProfile: UserProfile = UserProfile(),
     val userLatLon: Pair<Double, Double>? = null,
@@ -204,7 +205,12 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             AirMonitorService.latestAlert.collect { incoming ->
                 if (incoming != null && _uiState.value.activeAlertPopup?.id != incoming.id) {
-                    _uiState.update { it.copy(activeAlertPopup = incoming) }
+                    _uiState.update {
+                        it.copy(
+                            activeAlertPopup = incoming,
+                            recentScorePopup = if (incoming.score != null) incoming else it.recentScorePopup
+                        )
+                    }
                 }
             }
         }
@@ -467,7 +473,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 current.copy(
                     weather = weather ?: current.weather,
                     crowdSummary = crowd,
-                    activeAlertPopup = freshAlert ?: current.activeAlertPopup
+                    activeAlertPopup = freshAlert ?: current.activeAlertPopup,
+                    recentScorePopup = if (freshAlert?.score != null) freshAlert else current.recentScorePopup
                 )
             }
         }
@@ -501,12 +508,17 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeAlertPopup = null) }
     }
 
+    fun dismissScorePopup() {
+        _uiState.update { it.copy(recentScorePopup = null) }
+    }
+
     fun updateAlertSettings(newSettings: AlertSettings) {
         alertPrefs.saveSettings(newSettings)
         _uiState.update {
             it.copy(
                 alertSettings = newSettings,
-                activeAlertPopup = if (!newSettings.popupsEnabled) null else it.activeAlertPopup
+                activeAlertPopup = if (!newSettings.popupsEnabled) null else it.activeAlertPopup,
+                recentScorePopup = if (!newSettings.popupsEnabled) null else it.recentScorePopup
             )
         }
         syncBackgroundMonitor(getApplication())
@@ -517,18 +529,24 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun triggerTestAlertPopup() {
-        val w = _uiState.value.weather
-        val tempText = w?.let { "${String.format("%.1f", it.temperatureC)}°C (${it.conditionKa})" } ?: "ცოცხალი მონაცემები აქტიურია"
+        val st = _uiState.value.selectedStation
+        val score = st?.cycling?.score?.takeIf { it > 0 } ?: 85
+        val level = st?.overallLevel ?: ge.veloair.app.data.AqiLevel.GOOD
+        val spec = WeatherApi.airCategorySpec(score, level)
+        val prev = (score - 3).coerceAtLeast(5)
         val testAlert = ChangeAlert(
             id = "test_${System.currentTimeMillis()}",
-            titleKa = "ტემპერატურისა და ჰაერის შეტყობინება აქტიურია",
-            messageKa = "მიმდინარე ამინდი: $tempText. ტემპერატურის მკვეთრი ვარდნის/მატების (±2°C) ან ჰაერის ხარისხის ცვლილებისას ზუსტად ასეთი Popup ამოვარდება.",
-            adviceKa = "არჩეული ხმა: ${_uiState.value.alertSettings.soundPreset.emoji} ${_uiState.value.alertSettings.soundPreset.labelKa}",
-            severity = AlertSeverity.INFO
+            titleKa = "${spec.emoji} $score/100 • ${spec.categoryKa} ($prev → $score)",
+            messageKa = "${st?.displayName() ?: "თბილისი"} — ხმა: ${_uiState.value.alertSettings.soundPreset.emoji} ${_uiState.value.alertSettings.soundPreset.labelKa}",
+            adviceKa = spec.recommendationKa,
+            severity = spec.severity,
+            score = score,
+            prevScore = prev,
+            emoji = spec.emoji
         )
         AlertSoundManager.play(getApplication(), _uiState.value.alertSettings.soundPreset)
         VeloNotificationHelper.showSystemNotification(getApplication(), testAlert)
-        _uiState.update { it.copy(activeAlertPopup = testAlert) }
+        _uiState.update { it.copy(activeAlertPopup = testAlert, recentScorePopup = testAlert) }
     }
 
     fun signIn(name: String, email: String) {

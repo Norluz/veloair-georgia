@@ -517,6 +517,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     onOpenDetails = vm::openStationDetails,
                                     onOpenClimbs = { vm.selectTab(AppTab.CLIMBS) },
                                     onOpenContextPicker = vm::openContextPicker,
+                                    onDismissScorePopup = vm::dismissScorePopup,
                                     onRefreshMyLocation = { requestOrOpenLocation() },
                                     modifier = contentModifier
                                 )

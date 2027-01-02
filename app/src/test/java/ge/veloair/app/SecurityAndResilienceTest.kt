@@ -270,20 +270,34 @@ class SecurityAndResilienceTest {
         }
 
         val stGood = sampleStation(6.0, AqiLevel.GOOD)
-        val stDrop = sampleStation(9.5, AqiLevel.GOOD)
+        val curScore = stGood.cycling.score
         val scoreAlerts = WeatherApi.detectAlerts(
             weather = null,
             prevTempC = null,
-            station = stDrop,
+            station = stGood,
             prevAqiRank = AqiLevel.GOOD.rank,
             tempAlertsEnabled = true,
             airAlertsEnabled = true,
-            prevAirScore = stGood.cycling.score + 8,
+            prevAirScore = curScore + 1, // Even a 1-point shift must fire a popup!
             prevPm25 = 6.0,
             sameLocation = true
         )
         assertTrue(scoreAlerts.isNotEmpty())
-        assertTrue(scoreAlerts.first().titleKa.contains("ქულა"))
+        assertEquals(curScore, scoreAlerts.first().score)
+        assertEquals(curScore + 1, scoreAlerts.first().prevScore)
+        assertTrue(scoreAlerts.first().emoji.isNotBlank())
+        assertTrue(scoreAlerts.first().adviceKa.isNotBlank())
+
+        // Verify all 4 requested air categories return distinct labels and emojis
+        val good = WeatherApi.airCategorySpec(85, AqiLevel.GOOD)
+        val normal = WeatherApi.airCategorySpec(55, AqiLevel.MODERATE)
+        val polluted = WeatherApi.airCategorySpec(35, AqiLevel.POOR)
+        val unusable = WeatherApi.airCategorySpec(15, AqiLevel.VERY_POOR)
+        assertTrue(good.categoryKa.contains("კარგი"))
+        assertTrue(normal.categoryKa.contains("ნორმალური"))
+        assertTrue(polluted.categoryKa.contains("დაბინძურებული"))
+        assertTrue(unusable.categoryKa.contains("უვარგისი"))
+        assertEquals(4, setOf(good.emoji, normal.emoji, polluted.emoji, unusable.emoji).size)
 
         val pmAlerts = WeatherApi.detectAlerts(
             weather = null,

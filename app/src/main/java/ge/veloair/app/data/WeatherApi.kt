@@ -61,15 +61,58 @@ data class WeatherSnapshot(
 
 enum class AlertSeverity { INFO, WARNING, CRITICAL }
 
+data class AirPopupSpec(
+    val emoji: String,
+    val categoryKa: String,
+    val recommendationKa: String,
+    val severity: AlertSeverity
+)
+
 data class ChangeAlert(
     val id: String,
     val titleKa: String,
     val messageKa: String,
     val adviceKa: String,
-    val severity: AlertSeverity
+    val severity: AlertSeverity,
+    val score: Int? = null,
+    val prevScore: Int? = null,
+    val emoji: String = "🌿"
 )
 
 object WeatherApi {
+
+    fun airCategorySpec(score: Int, level: AqiLevel): AirPopupSpec = when {
+        level == AqiLevel.VERY_POOR || score in 1..24 -> AirPopupSpec(
+            emoji = "🚨🏠",
+            categoryKa = "უვარგისი ჰაერი!",
+            recommendationKa = "დარჩით შენობაში 🏠 ჩართეთ გამწმენდი და გადადეთ გარეთ გასვლა ⚠️",
+            severity = AlertSeverity.CRITICAL
+        )
+        level == AqiLevel.POOR || score in 25..44 -> AirPopupSpec(
+            emoji = "🌫️😷",
+            categoryKa = "დაბინძურებული ჰაერი",
+            recommendationKa = "დახურეთ ფანჯრები 🔒 შეამცირეთ გარეთ ყოფნა, გამოიყენეთ FFP2 ნიღაბი 😷",
+            severity = AlertSeverity.CRITICAL
+        )
+        level == AqiLevel.MODERATE || score in 45..64 -> AirPopupSpec(
+            emoji = "🌤️😐",
+            categoryKa = "ნორმალური ჰაერი",
+            recommendationKa = "მშვიდი ტემპით ისეირნეთ პარკებში 🌳 მოერიდეთ საცობიან გამზირებს 🚦",
+            severity = AlertSeverity.WARNING
+        )
+        score >= 80 -> AirPopupSpec(
+            emoji = "🤩🌿",
+            categoryKa = "ძალიან კარგი ჰაერი",
+            recommendationKa = "იდეალურია ველოსა და სეირნობისთვის 🚴🚶 გააღეთ ფანჯრები 🪟",
+            severity = AlertSeverity.INFO
+        )
+        else -> AirPopupSpec(
+            emoji = "😊🌿",
+            categoryKa = "კარგი ჰაერი",
+            recommendationKa = "კარგი დროა ფეხით სეირნობისა და ველო-გასვლისთვის 🚶🚲",
+            severity = AlertSeverity.INFO
+        )
+    }
 
     suspend fun fetchWeather(lat: Double, lon: Double): WeatherSnapshot? = withContext(Dispatchers.IO) {
         if (!SafeHttpClient.isValidGeoCoord(lat, lon)) return@withContext null
@@ -285,61 +328,66 @@ object WeatherApi {
             val curRank = station.overallLevel.rank
             val curScore = station.cycling.score
             val curPm25 = station.pollutants[PollutantType.PM25]?.latestValue
+            val spec = airCategorySpec(curScore, station.overallLevel)
+            val pmNote = curPm25?.let { " • PM2.5: ${String.format("%.1f", it)}" } ?: ""
 
             if (sameLocation && prevAqiRank != null && prevAqiRank > 0 && curRank > 0 && curRank != prevAqiRank) {
-                val worsened = curRank > prevAqiRank
+                val deltaStr = if (prevAirScore != null && prevAirScore > 0 && curScore > 0 && curScore != prevAirScore) {
+                    " ($prevAirScore → $curScore)"
+                } else {
+                    ""
+                }
                 alerts.add(
                     ChangeAlert(
-                        id = "aqi_change_${station.code}_$curRank",
-                        titleKa = if (worsened) {
-                            "ჰაერის ხარისხი გაუარესდა (${station.overallLevel.labelKa})"
-                        } else {
-                            "ჰაერის ხარისხი გაუმჯობესდა (${station.overallLevel.labelKa})"
-                        },
-                        messageKa = "${station.cityKa} • ${station.displayName()} — ქულა: ${prevAirScore ?: curScore} → $curScore/100.",
-                        adviceKa = if (worsened) station.cycling.routeAdviceKa else "კარგი დროა ველო-გასვლის ან ფეხით სეირნობისთვის!",
-                        severity = if (worsened && curRank >= AqiLevel.POOR.rank) AlertSeverity.CRITICAL else AlertSeverity.INFO
+                        id = "aqi_change_${station.code}_${curRank}_$curScore",
+                        titleKa = "${spec.emoji} $curScore/100 • ${spec.categoryKa}$deltaStr",
+                        messageKa = "${station.displayName()}$pmNote — ${spec.recommendationKa}",
+                        adviceKa = spec.recommendationKa,
+                        severity = spec.severity,
+                        score = curScore,
+                        prevScore = prevAirScore,
+                        emoji = spec.emoji
                     )
                 )
-            } else if (sameLocation && prevAirScore != null && prevAirScore > 0 && curScore > 0 && abs(curScore - prevAirScore) >= 5) {
-                val worsened = curScore < prevAirScore
+            } else if (sameLocation && prevAirScore != null && prevAirScore > 0 && curScore > 0 && curScore != prevAirScore) {
                 alerts.add(
                     ChangeAlert(
                         id = "aqi_score_${station.code}_$curScore",
-                        titleKa = if (worsened) {
-                            "ჰაერის ქულა დაეცა ($prevAirScore → $curScore)"
-                        } else {
-                            "ჰაერის ქულა გაუმჯობესდა ($prevAirScore → $curScore)"
-                        },
-                        messageKa = "${station.displayName()} — დონე: ${station.overallLevel.labelKa}" +
-                            (curPm25?.let { " • PM2.5: ${String.format("%.1f", it)} მკგ/მ³" } ?: ""),
-                        adviceKa = if (worsened) station.cycling.routeAdviceKa else "ჰაერი უფრო სუფთაა — მშვენიერი დროა გასვლისთვის!",
-                        severity = if (worsened) AlertSeverity.WARNING else AlertSeverity.INFO
+                        titleKa = "${spec.emoji} $curScore/100 • ${spec.categoryKa} ($prevAirScore → $curScore)",
+                        messageKa = "${station.displayName()}$pmNote — ${spec.recommendationKa}",
+                        adviceKa = spec.recommendationKa,
+                        severity = spec.severity,
+                        score = curScore,
+                        prevScore = prevAirScore,
+                        emoji = spec.emoji
                     )
                 )
-            } else if (sameLocation && prevPm25 != null && curPm25 != null && abs(curPm25 - prevPm25) >= 3.0) {
+            } else if (sameLocation && prevPm25 != null && curPm25 != null && abs(curPm25 - prevPm25) >= 2.0) {
                 val rose = curPm25 > prevPm25
+                val pmEmoji = if (rose) "🌫️" else "✨"
                 alerts.add(
                     ChangeAlert(
                         id = "pm25_change_${station.code}_${curPm25.toInt()}",
-                        titleKa = if (rose) {
-                            "PM2.5 გაიზარდა (${String.format("%.1f", prevPm25)} → ${String.format("%.1f", curPm25)})"
-                        } else {
-                            "PM2.5 შემცირდა (${String.format("%.1f", prevPm25)} → ${String.format("%.1f", curPm25)})"
-                        },
-                        messageKa = "${station.displayName()} — ჰაერის ქულა: $curScore/100 (${station.overallLevel.labelKa}).",
-                        adviceKa = if (rose) "დააკვირდით ჰაერს; სეირნობისას აირჩიეთ მწვანე ზონა." else "ჰაერი იწმინდება!",
-                        severity = if (rose) AlertSeverity.WARNING else AlertSeverity.INFO
+                        titleKa = "$pmEmoji PM2.5: ${String.format("%.1f", prevPm25)} → ${String.format("%.1f", curPm25)} ($curScore/100)",
+                        messageKa = "${station.displayName()} • ${spec.categoryKa} — ${spec.recommendationKa}",
+                        adviceKa = spec.recommendationKa,
+                        severity = if (rose) AlertSeverity.WARNING else AlertSeverity.INFO,
+                        score = curScore,
+                        prevScore = prevAirScore,
+                        emoji = spec.emoji
                     )
                 )
             } else if (curRank >= AqiLevel.POOR.rank) {
                 alerts.add(
                     ChangeAlert(
-                        id = "aqi_high_${station.code}_$curRank",
-                        titleKa = "მაღალი დაბინძურება: ${station.overallLevel.labelKa}",
-                        messageKa = "${station.displayName()} — ჰაერის დაბინძურება ჯანმრთელობისთვის არასასურველ დონეზეა.",
-                        adviceKa = station.walking.areaAdviceKa,
-                        severity = AlertSeverity.CRITICAL
+                        id = "aqi_high_${station.code}_${curRank}_$curScore",
+                        titleKa = "${spec.emoji} $curScore/100 • ${spec.categoryKa}",
+                        messageKa = "${station.displayName()}$pmNote — ${spec.recommendationKa}",
+                        adviceKa = spec.recommendationKa,
+                        severity = spec.severity,
+                        score = curScore,
+                        prevScore = prevAirScore,
+                        emoji = spec.emoji
                     )
                 )
             }

@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Star
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ge.veloair.app.data.AqiLevel
+import ge.veloair.app.data.ChangeAlert
 import ge.veloair.app.data.CyclingAdvisor
 import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.LiveCrowdSummary
@@ -122,6 +124,7 @@ fun HomeScreen(
     onOpenDetails: (StationData) -> Unit,
     onOpenClimbs: () -> Unit,
     onOpenContextPicker: () -> Unit,
+    onDismissScorePopup: () -> Unit,
     onRefreshMyLocation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -178,11 +181,13 @@ fun HomeScreen(
                         station = station,
                         weather = state.weather,
                         userContextMode = state.userContextMode,
+                        recentScorePopup = state.recentScorePopup,
                         liveClockFlow = liveClockFlow,
                         isFavorite = station.code in state.userProfile.favoriteStationCodes,
                         onToggleFavorite = { onToggleFavorite(station.code) },
                         onOpenDetails = { onOpenDetails(station) },
                         onOpenContextPicker = onOpenContextPicker,
+                        onDismissScorePopup = onDismissScorePopup,
                         onRefreshMyLocation = onRefreshMyLocation
                     )
                 }
@@ -272,11 +277,13 @@ private fun AirVisualHeroCard(
     station: StationData,
     weather: WeatherSnapshot?,
     userContextMode: UserContextMode,
+    recentScorePopup: ChangeAlert?,
     liveClockFlow: StateFlow<String>,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onOpenDetails: () -> Unit,
     onOpenContextPicker: () -> Unit,
+    onDismissScorePopup: () -> Unit,
     onRefreshMyLocation: () -> Unit
 ) {
     val heroBrush = premiumHeroGradient(station.overallLevel)
@@ -484,6 +491,53 @@ private fun AirVisualHeroCard(
                             accentHex = contextAdvice.mascotAccentHex,
                             onClick = onOpenContextPicker
                         )
+                    }
+
+                    AnimatedVisibility(visible = recentScorePopup != null) {
+                        val pop = recentScorePopup
+                        if (pop != null) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.48f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(text = pop.emoji, fontSize = 20.sp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        val prev = pop.prevScore
+                                        val cur = pop.score ?: score
+                                        val badge = if (prev != null && prev > 0 && prev != cur) "$prev → $cur ქულა" else "$cur/100 ქულა"
+                                        Text(
+                                            text = "ახალი რეკომენდაცია • $badge",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = pop.adviceKa,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.95f)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onDismissScorePopup,
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "დახურვა",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     HeroHourlyScoresAndGuide(station = station)

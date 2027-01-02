@@ -310,7 +310,7 @@ fun GuideAndUpdateScreen(
                             )
                             Text(
                                 text = if (monitorRunning) {
-                                    "ცოცხალი მონიტორინგი ჩართულია (ყოველ 2 წთ + 15 წთ ფონური)" +
+                                    "ცოცხალი მონიტორინგი ჩართულია (ყოველ 1 წთ + 15 წთ ფონური)" +
                                         if (lastCheckKa.isNotBlank()) " • ბოლო: $lastCheckKa" else ""
                                 } else {
                                     "ფონური ლაივ პროცესი გამორთულია"

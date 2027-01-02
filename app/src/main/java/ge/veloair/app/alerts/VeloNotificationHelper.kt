@@ -128,7 +128,7 @@ object VeloNotificationHelper {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_veloair)
             .setContentTitle(alert.titleKa)
-            .setContentText(alert.messageKa)
+            .setContentText(alert.adviceKa.ifBlank { alert.messageKa })
             .setStyle(
                 NotificationCompat.BigTextStyle()
                     .bigText("${alert.messageKa}\n\n${alert.adviceKa}")
