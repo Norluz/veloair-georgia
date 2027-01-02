@@ -19,15 +19,15 @@ val NotoSansGeorgian = FontFamily(
     Font(R.font.firago_bold, FontWeight.Bold)
 )
 
-// Luxury AirVisual / Apple-inspired crisp light palette
+// Clean IQAir-inspired crisp off-white palette
 object VeloColors {
-    val Background = Color(0xFFF4F7FB)
+    val Background = Color(0xFFF7F8FA)
     val Surface = Color(0xFFFFFFFF)
-    val SurfaceElevated = Color(0xFFF1F5F9)
-    val Border = Color(0xFFE5ECF4)
-    val TextPrimary = Color(0xFF0B1324)
+    val SurfaceElevated = Color(0xFFF2F5F9)
+    val Border = Color(0xFFEAEEF4)
+    val TextPrimary = Color(0xFF0F172A)
     val TextSecondary = Color(0xFF475569)
-    val TextMuted = Color(0xFF7B8AA0)
+    val TextMuted = Color(0xFF64748B)
     val AccentTeal = Color(0xFF0D9488)
     val AccentGreen = Color(0xFF10B981)
     val AccentBlue = Color(0xFF0284C7)

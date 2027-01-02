@@ -14,7 +14,10 @@ data class HourlyForecastItem(
     val rainProbPct: Int,
     val windKmh: Double,
     val weatherCode: Int,
-    val conditionKa: String
+    val conditionKa: String,
+    val humidityPct: Int = 0,
+    val windDirDeg: Int = 0,
+    val usAqi: Int? = null
 )
 
 data class DailyForecastItem(
@@ -23,7 +26,9 @@ data class DailyForecastItem(
     val maxTempC: Double,
     val rainProbPct: Int,
     val maxWindKmh: Double,
-    val conditionKa: String
+    val conditionKa: String,
+    val weatherCode: Int = 0,
+    val usAqi: Int? = null
 )
 
 data class WeatherSnapshot(
@@ -38,7 +43,10 @@ data class WeatherSnapshot(
     val rainNext3hMm: Double,
     val observedAtKa: String,
     val hourlyNext12: List<HourlyForecastItem> = emptyList(),
-    val dailyNext5: List<DailyForecastItem> = emptyList()
+    val dailyNext5: List<DailyForecastItem> = emptyList(),
+    val windDirDeg: Int = 0,
+    val openMeteoUsAqi: Int? = null,
+    val openMeteoPm25: Double? = null
 ) {
     fun syncedWeatherAirAdviceKa(aqiLevel: AqiLevel): String {
         val nextRainProb = hourlyNext12.take(4).maxOfOrNull { it.rainProbPct } ?: 0
@@ -118,134 +126,190 @@ object WeatherApi {
         if (!SafeHttpClient.isValidGeoCoord(lat, lon)) return@withContext null
         val url = "https://api.open-meteo.com/v1/forecast" +
             "?latitude=$lat&longitude=$lon" +
-            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code" +
-            "&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code" +
+            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,weather_code" +
+            "&hourly=temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,wind_speed_10m,wind_direction_10m,weather_code" +
             "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max" +
-            "&past_hours=6&forecast_days=5" +
+            "&past_hours=6&forecast_days=7" +
             "&timezone=Asia%2FTbilisi"
 
+        // Fetch Open-Meteo Air Quality forecast (US AQI + PM2.5) for hourly & daily IQAir pills
+        val aqUrl = "https://air-quality-api.open-meteo.com/v1/air-quality" +
+            "?latitude=$lat&longitude=$lon" +
+            "&current=us_aqi,pm2_5" +
+            "&hourly=us_aqi,pm2_5" +
+            "&forecast_days=5" +
+            "&timezone=Asia%2FTbilisi"
+
+        val aqData = runCatching {
+            val aqBody = SafeHttpClient.executeBoundedGet(aqUrl, "ihaeri/4.0 (Android)")
+            val aqJson = JSONObject(aqBody)
+            val aqCur = aqJson.optJSONObject("current")
+            val curUsAqi = aqCur?.optDouble("us_aqi", Double.NaN)?.takeIf { it.isFinite() }?.toInt()
+            val curPm25 = aqCur?.optDouble("pm2_5", Double.NaN)?.takeIf { it.isFinite() }
+            val byHourAqi = LinkedHashMap<String, Int>()
+            val byDayAqi = LinkedHashMap<String, MutableList<Int>>()
+            val aqHourly = aqJson.optJSONObject("hourly")
+            val aqTimes = aqHourly?.optJSONArray("time")
+            val aqVals = aqHourly?.optJSONArray("us_aqi")
+            if (aqTimes != null && aqVals != null) {
+                for (i in 0 until minOf(aqTimes.length(), aqVals.length())) {
+                    val t = aqTimes.optString(i, "")
+                    val v = aqVals.optDouble(i, Double.NaN)
+                    if (t.length >= 13 && v.isFinite() && v >= 0.0) {
+                        val aqiInt = v.toInt().coerceIn(0, 500)
+                        byHourAqi[t.take(13)] = aqiInt
+                        byDayAqi.getOrPut(t.take(10)) { mutableListOf() }.add(aqiInt)
+                    }
+                }
+            }
+            Triple(Pair(curUsAqi, curPm25), byHourAqi, byDayAqi)
+        }.getOrNull()
+
+        val curOmAqi = aqData?.first?.first
+        val curOmPm25 = aqData?.first?.second
+        val hourlyAqiMap = aqData?.second.orEmpty()
+        val dailyAqiMap = aqData?.third.orEmpty()
+
         runCatching {
-            val body = SafeHttpClient.executeBoundedGet(url, "ihaeri/1.9 (Android)")
+            val body = SafeHttpClient.executeBoundedGet(url, "ihaeri/4.0 (Android)")
             val json = JSONObject(body)
             val cur = json.optJSONObject("current") ?: return@runCatching null
 
-                val temp = cur.optDouble("temperature_2m", Double.NaN)
-                if (!temp.isFinite()) return@runCatching null
-                val feels = cur.optDouble("apparent_temperature", temp)
-                val humidity = cur.optInt("relative_humidity_2m", 0)
-                val wind = cur.optDouble("wind_speed_10m", 0.0)
-                val code = cur.optInt("weather_code", 0)
-                val timeStr = cur.optString("time", "")
+            val temp = cur.optDouble("temperature_2m", Double.NaN)
+            if (!temp.isFinite()) return@runCatching null
+            val feels = cur.optDouble("apparent_temperature", temp)
+            val humidity = cur.optInt("relative_humidity_2m", 0)
+            val wind = cur.optDouble("wind_speed_10m", 0.0)
+            val windDir = cur.optInt("wind_direction_10m", 0)
+            val code = cur.optInt("weather_code", 0)
+            val timeStr = cur.optString("time", "")
 
-                var deltaNext3h = 0.0
-                var deltaPast3h = 0.0
-                var rainNext3h = 0.0
-                val hourlyList = mutableListOf<HourlyForecastItem>()
+            var deltaNext3h = 0.0
+            var deltaPast3h = 0.0
+            var rainNext3h = 0.0
+            val hourlyList = mutableListOf<HourlyForecastItem>()
 
-                val hourly = json.optJSONObject("hourly")
-                if (hourly != null) {
-                    val times = hourly.optJSONArray("time")
-                    val temps = hourly.optJSONArray("temperature_2m")
-                    val precips = hourly.optJSONArray("precipitation")
-                    val probs = hourly.optJSONArray("precipitation_probability")
-                    val winds = hourly.optJSONArray("wind_speed_10m")
-                    val codes = hourly.optJSONArray("weather_code")
+            val hourly = json.optJSONObject("hourly")
+            if (hourly != null) {
+                val times = hourly.optJSONArray("time")
+                val temps = hourly.optJSONArray("temperature_2m")
+                val hums = hourly.optJSONArray("relative_humidity_2m")
+                val precips = hourly.optJSONArray("precipitation")
+                val probs = hourly.optJSONArray("precipitation_probability")
+                val winds = hourly.optJSONArray("wind_speed_10m")
+                val windDirs = hourly.optJSONArray("wind_direction_10m")
+                val codes = hourly.optJSONArray("weather_code")
 
-                    if (times != null && temps != null) {
-                        val nowHourPrefix = nowGeorgia().toLocalDateTime().toString().take(13)
-                        var nowIdx = -1
-                        for (i in 0 until times.length()) {
-                            if (times.optString(i).startsWith(nowHourPrefix)) {
-                                nowIdx = i
-                                break
-                            }
-                        }
-                        if (nowIdx < 0) nowIdx = 6.coerceAtMost((temps.length() - 1).coerceAtLeast(0))
-
-                        val pastIdx = (nowIdx - 3).coerceAtLeast(0)
-                        val nextIdx = (nowIdx + 3).coerceAtMost(temps.length() - 1)
-                        val pastT = temps.optDouble(pastIdx, temp)
-                        val nextT = temps.optDouble(nextIdx, temp)
-                        deltaPast3h = temp - pastT
-                        deltaNext3h = nextT - temp
-
-                        if (precips != null) {
-                            for (i in nowIdx..nextIdx) {
-                                rainNext3h += precips.optDouble(i, 0.0)
-                            }
-                        }
-
-                        val endHour = (nowIdx + 12).coerceAtMost(temps.length() - 1)
-                        for (i in nowIdx..endHour) {
-                            val tStr = times.optString(i, "")
-                            val hLabel = if (i == nowIdx) "ახლა" else tStr.substringAfter("T", "").take(5)
-                            val hTemp = temps.optDouble(i, temp)
-                            val hProb = probs?.optInt(i, 0) ?: 0
-                            val hWind = winds?.optDouble(i, wind) ?: wind
-                            val hCode = codes?.optInt(i, code) ?: code
-                            hourlyList.add(
-                                HourlyForecastItem(
-                                    hourLabel = hLabel,
-                                    tempC = hTemp,
-                                    rainProbPct = hProb,
-                                    windKmh = hWind,
-                                    weatherCode = hCode,
-                                    conditionKa = weatherCodeToKa(hCode)
-                                )
-                            )
+                if (times != null && temps != null) {
+                    val nowHourPrefix = nowGeorgia().toLocalDateTime().toString().take(13)
+                    var nowIdx = -1
+                    for (i in 0 until times.length()) {
+                        if (times.optString(i).startsWith(nowHourPrefix)) {
+                            nowIdx = i
+                            break
                         }
                     }
-                }
+                    if (nowIdx < 0) nowIdx = 6.coerceAtMost((temps.length() - 1).coerceAtLeast(0))
 
-                val dailyList = mutableListOf<DailyForecastItem>()
-                val daily = json.optJSONObject("daily")
-                if (daily != null) {
-                    val dTimes = daily.optJSONArray("time")
-                    val dMax = daily.optJSONArray("temperature_2m_max")
-                    val dMin = daily.optJSONArray("temperature_2m_min")
-                    val dProb = daily.optJSONArray("precipitation_probability_max")
-                    val dWind = daily.optJSONArray("wind_speed_10m_max")
-                    val dCode = daily.optJSONArray("weather_code")
-                    if (dTimes != null && dMax != null && dMin != null) {
-                        val count = minOf(dTimes.length(), 5)
-                        for (i in 0 until count) {
-                            val dateStr = dTimes.optString(i, "")
-                            val dayLabel = formatDayLabelKa(dateStr, i)
-                            val wCode = dCode?.optInt(i, 0) ?: 0
-                            dailyList.add(
-                                DailyForecastItem(
-                                    dayLabelKa = dayLabel,
-                                    minTempC = dMin.optDouble(i, temp),
-                                    maxTempC = dMax.optDouble(i, temp),
-                                    rainProbPct = dProb?.optInt(i, 0) ?: 0,
-                                    maxWindKmh = dWind?.optDouble(i, 0.0) ?: 0.0,
-                                    conditionKa = weatherCodeToKa(wCode)
-                                )
-                            )
+                    val pastIdx = (nowIdx - 3).coerceAtLeast(0)
+                    val nextIdx = (nowIdx + 3).coerceAtMost(temps.length() - 1)
+                    val pastT = temps.optDouble(pastIdx, temp)
+                    val nextT = temps.optDouble(nextIdx, temp)
+                    deltaPast3h = temp - pastT
+                    deltaNext3h = nextT - temp
+
+                    if (precips != null) {
+                        for (i in nowIdx..nextIdx) {
+                            rainNext3h += precips.optDouble(i, 0.0)
                         }
                     }
-                }
 
-                val observedKa = try {
-                    LocalDateTime.parse(timeStr.take(16)).formatHourShort()
-                } catch (_: Exception) {
-                    nowGeorgia().toLocalDateTime().formatHourShort()
+                    val endHour = (nowIdx + 23).coerceAtMost(temps.length() - 1)
+                    for (i in nowIdx..endHour) {
+                        val tStr = times.optString(i, "")
+                        val hLabel = if (i == nowIdx) "ახლა" else tStr.substringAfter("T", "").take(5)
+                        val hTemp = temps.optDouble(i, temp)
+                        val hHum = hums?.optInt(i, humidity) ?: humidity
+                        val hProb = probs?.optInt(i, 0) ?: 0
+                        val hWind = winds?.optDouble(i, wind) ?: wind
+                        val hWindDir = windDirs?.optInt(i, windDir) ?: windDir
+                        val hCode = codes?.optInt(i, code) ?: code
+                        val hAqi = if (tStr.length >= 13) hourlyAqiMap[tStr.take(13)] else null
+                        hourlyList.add(
+                            HourlyForecastItem(
+                                hourLabel = hLabel,
+                                tempC = hTemp,
+                                rainProbPct = hProb,
+                                windKmh = hWind,
+                                weatherCode = hCode,
+                                conditionKa = weatherCodeToKa(hCode),
+                                humidityPct = hHum,
+                                windDirDeg = hWindDir,
+                                usAqi = hAqi
+                            )
+                        )
+                    }
                 }
+            }
 
-                WeatherSnapshot(
-                    temperatureC = temp,
-                    feelsLikeC = feels,
-                    humidityPct = humidity,
-                    windKmh = wind,
-                    weatherCode = code,
-                    conditionKa = weatherCodeToKa(code),
-                    tempDeltaNext3h = deltaNext3h,
-                    tempDeltaPast3h = deltaPast3h,
-                    rainNext3hMm = rainNext3h,
-                    observedAtKa = observedKa,
-                    hourlyNext12 = hourlyList,
-                    dailyNext5 = dailyList
-                )
+            val dailyList = mutableListOf<DailyForecastItem>()
+            val daily = json.optJSONObject("daily")
+            var lastKnownDailyAqi = curOmAqi
+            if (daily != null) {
+                val dTimes = daily.optJSONArray("time")
+                val dMax = daily.optJSONArray("temperature_2m_max")
+                val dMin = daily.optJSONArray("temperature_2m_min")
+                val dProb = daily.optJSONArray("precipitation_probability_max")
+                val dWind = daily.optJSONArray("wind_speed_10m_max")
+                val dCode = daily.optJSONArray("weather_code")
+                if (dTimes != null && dMax != null && dMin != null) {
+                    val count = minOf(dTimes.length(), 7)
+                    for (i in 0 until count) {
+                        val dateStr = dTimes.optString(i, "")
+                        val dayLabel = formatDayLabelKa(dateStr, i)
+                        val wCode = dCode?.optInt(i, 0) ?: 0
+                        val vals = if (dateStr.length >= 10) dailyAqiMap[dateStr.take(10)] else null
+                        val avgAqi = vals?.takeIf { it.isNotEmpty() }?.average()?.toInt()
+                        if (avgAqi != null) lastKnownDailyAqi = avgAqi
+                        dailyList.add(
+                            DailyForecastItem(
+                                dayLabelKa = dayLabel,
+                                minTempC = dMin.optDouble(i, temp),
+                                maxTempC = dMax.optDouble(i, temp),
+                                rainProbPct = dProb?.optInt(i, 0) ?: 0,
+                                maxWindKmh = dWind?.optDouble(i, 0.0) ?: 0.0,
+                                conditionKa = weatherCodeToKa(wCode),
+                                weatherCode = wCode,
+                                usAqi = avgAqi ?: lastKnownDailyAqi
+                            )
+                        )
+                    }
+                }
+            }
+
+            val observedKa = try {
+                LocalDateTime.parse(timeStr.take(16)).formatHourShort()
+            } catch (_: Exception) {
+                nowGeorgia().toLocalDateTime().formatHourShort()
+            }
+
+            WeatherSnapshot(
+                temperatureC = temp,
+                feelsLikeC = feels,
+                humidityPct = humidity,
+                windKmh = wind,
+                weatherCode = code,
+                conditionKa = weatherCodeToKa(code),
+                tempDeltaNext3h = deltaNext3h,
+                tempDeltaPast3h = deltaPast3h,
+                rainNext3hMm = rainNext3h,
+                observedAtKa = observedKa,
+                hourlyNext12 = hourlyList,
+                dailyNext5 = dailyList,
+                windDirDeg = windDir,
+                openMeteoUsAqi = curOmAqi,
+                openMeteoPm25 = curOmPm25
+            )
         }.getOrNull()
     }
 

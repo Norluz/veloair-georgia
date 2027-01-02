@@ -13,6 +13,8 @@ import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.RouteNavigator
 import ge.veloair.app.data.SafeHttpClient
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.UsAqiCalculator
+import ge.veloair.app.data.UsAqiCategory
 import ge.veloair.app.data.UserContextAdvisor
 import ge.veloair.app.data.UserContextMode
 import ge.veloair.app.data.WalkingAdvisor
@@ -348,5 +350,16 @@ class SecurityAndResilienceTest {
         // Ensure old low-contrast neon dark-theme colors are replaced
         assertFalse(AqiLevel.GOOD.color == androidx.compose.ui.graphics.Color(0xFF35EEE6))
         assertFalse(AqiLevel.MODERATE.color == androidx.compose.ui.graphics.Color(0xFFF0E641))
+    }
+
+    @Test
+    fun usAqiCalculatorMatches2024EpaAndIqAir() {
+        // Exact IQAir reference check: PM2.5 11.5 µg/m³ == 55 US AQI ("Moderate")
+        assertEquals(55, UsAqiCalculator.pm25ToUsAqi(11.5))
+        assertEquals(UsAqiCategory.MODERATE, UsAqiCalculator.categoryForAqi(55))
+        assertEquals(0, UsAqiCalculator.pm25ToUsAqi(0.0))
+        assertEquals(UsAqiCategory.GOOD, UsAqiCalculator.categoryForAqi(UsAqiCalculator.pm25ToUsAqi(7.0)))
+        assertEquals(UsAqiCategory.UNHEALTHY_SENSITIVE, UsAqiCalculator.categoryForAqi(UsAqiCalculator.pm25ToUsAqi(40.0)))
+        assertEquals(UsAqiCategory.UNHEALTHY, UsAqiCalculator.categoryForAqi(UsAqiCalculator.pm25ToUsAqi(80.0)))
     }
 }

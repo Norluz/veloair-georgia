@@ -1,15 +1,6 @@
 package ge.veloair.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,13 +28,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
-import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -53,27 +43,25 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ge.veloair.app.data.AqiLevel
 import ge.veloair.app.data.ChangeAlert
-import ge.veloair.app.data.CyclingAdvisor
 import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.LiveCrowdSummary
 import ge.veloair.app.data.LiveUserActivity
@@ -81,6 +69,8 @@ import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.RecTone
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.UsAqiCalculator
+import ge.veloair.app.data.UsAqiResult
 import ge.veloair.app.data.UserContextAdvisor
 import ge.veloair.app.data.UserContextMode
 import ge.veloair.app.data.WeatherSnapshot
@@ -93,24 +83,6 @@ import ge.veloair.app.ui.components.AtmosphericBackdropAnimation
 import ge.veloair.app.ui.components.resolveLiveAtmosphere
 import ge.veloair.app.ui.theme.VeloColors
 import kotlinx.coroutines.flow.StateFlow
-
-private fun airVisualBannerColor(level: AqiLevel): Color = when (level) {
-    AqiLevel.GOOD -> Color(0xFF10B981)
-    AqiLevel.FAIR -> Color(0xFF65A30D)
-    AqiLevel.MODERATE -> Color(0xFFF59E0B)
-    AqiLevel.POOR -> Color(0xFFF97316)
-    AqiLevel.VERY_POOR -> Color(0xFFDC2626)
-    AqiLevel.NO_DATA -> Color(0xFF64748B)
-}
-
-private fun premiumHeroGradient(level: AqiLevel): Brush = when (level) {
-    AqiLevel.GOOD -> Brush.linearGradient(listOf(Color(0xFF047857), Color(0xFF0D9488), Color(0xFF10B981)))
-    AqiLevel.FAIR -> Brush.linearGradient(listOf(Color(0xFF15803D), Color(0xFF4D7C0F), Color(0xFF65A30D)))
-    AqiLevel.MODERATE -> Brush.linearGradient(listOf(Color(0xFFB45309), Color(0xFFD97706), Color(0xFFF59E0B)))
-    AqiLevel.POOR -> Brush.linearGradient(listOf(Color(0xFFC2410C), Color(0xFFEA580C), Color(0xFFF97316)))
-    AqiLevel.VERY_POOR -> Brush.linearGradient(listOf(Color(0xFF991B1B), Color(0xFFDC2626), Color(0xFFEF4444)))
-    AqiLevel.NO_DATA -> Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF475569), Color(0xFF64748B)))
-}
 
 @Composable
 fun HomeScreen(
@@ -130,71 +102,158 @@ fun HomeScreen(
 ) {
     val station = state.selectedStation
     var expandedPollutant by remember { mutableStateOf<PollutantType?>(null) }
-    var show5Day by remember { mutableStateOf(false) }
+    var show7Day by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val pollutantCols = if (maxWidth >= 600.dp) 3 else 2
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Compact station pills (only when city has multiple official stations)
-            if (state.filteredStations.size > 1) {
-                item(key = "stations_row") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(state.filteredStations, key = { it.code }) { st ->
-                            val selected = st.code == station?.code
-                            val c = airVisualBannerColor(st.overallLevel)
-                            Surface(
-                                onClick = { onSelectStation(st) },
-                                shape = RoundedCornerShape(50),
-                                color = if (selected) c.copy(alpha = 0.14f) else VeloColors.Surface,
-                                border = BorderStroke(1.dp, if (selected) c else VeloColors.Border)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            if (station != null) {
+                val usAqi = UsAqiCalculator.computeForStation(
+                    station = station,
+                    fallbackOpenMeteoAqi = state.weather?.openMeteoUsAqi,
+                    fallbackOpenMeteoPm25 = state.weather?.openMeteoPm25
+                )
+
+                // 1. IQAIR CENTERED CITY / NEIGHBORHOOD HEADER
+                item(key = "iq_header") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onRefreshMyLocation)
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = station.cityKa,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = VeloColors.TextPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = station.displayName(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.TextSecondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${state.stations.size} სადგური •",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VeloColors.TextMuted
+                            )
+                            LiveClockText(
+                                liveClockFlow = liveClockFlow,
+                                fallbackText = station.lastUpdated.formatGeorgiaTime(),
+                                color = VeloColors.TextMuted
+                            )
+                        }
+                    }
+                }
+
+                // Compact station pills when multiple official stations exist in selected city
+                if (state.filteredStations.size > 1) {
+                    item(key = "stations_row") {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(state.filteredStations, key = { it.code }) { st ->
+                                val selected = st.code == station.code
+                                val stAqi = UsAqiCalculator.computeForStation(st)
+                                val pillBg = Color(stAqi.category.pillBgHex)
+                                Surface(
+                                    onClick = { onSelectStation(st) },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selected) pillBg.copy(alpha = 0.30f) else VeloColors.Surface,
+                                    border = BorderStroke(1.dp, if (selected) pillBg else VeloColors.Border)
                                 ) {
-                                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(c))
-                                    Text(
-                                        text = st.displayName(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = VeloColors.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.width(120.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(pillBg))
+                                        Text(
+                                            text = st.displayName(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = VeloColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 128.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            if (station != null) {
-                // 1. ICONIC AIRVISUAL HERO CARD (Bold AQI Header + 3D Mascot + 24h Scores + Weather Footer)
-                item(key = "av_hero") {
-                    AirVisualHeroCard(
+                // 2. ICONIC IQAIR HERO CARD (Exact 2024 US AQI + Main Pollutant + Weather Strip)
+                item(key = "iq_hero") {
+                    IqAirHeroCard(
                         station = station,
+                        usAqi = usAqi,
                         weather = state.weather,
                         userContextMode = state.userContextMode,
                         recentScorePopup = state.recentScorePopup,
-                        liveClockFlow = liveClockFlow,
                         isFavorite = station.code in state.userProfile.favoriteStationCodes,
                         onToggleFavorite = { onToggleFavorite(station.code) },
-                        onOpenDetails = { onOpenDetails(station) },
                         onOpenContextPicker = onOpenContextPicker,
-                        onDismissScorePopup = onDismissScorePopup,
-                        onRefreshMyLocation = onRefreshMyLocation
+                        onDismissScorePopup = onDismissScorePopup
                     )
                 }
 
-                // 2. CONTEXT-AWARE 2x2 RECOMMENDATIONS GRID (Instant clarity!)
-                item(key = "av_recs") {
-                    AirVisualRecommendationsCard(
+                // 3. COMPACT STATIONS STRIP (mirrors IQAir "9 stations from 7 contributors >")
+                item(key = "iq_stations_strip") {
+                    IqAirStationsStripCard(
+                        stations = state.stations,
+                        onClick = { onOpenDetails(station) }
+                    )
+                }
+
+                // 4. ICONIC IQAIR HOURLY FORECAST (with colored US AQI pills, wind dir & humidity!)
+                state.weather?.let { w ->
+                    if (w.hourlyNext12.isNotEmpty()) {
+                        item(key = "iq_hourly") {
+                            IqAirHourlyForecastCard(
+                                weather = w,
+                                currentUsAqi = usAqi.aqi
+                            )
+                        }
+                    }
+
+                    // 5. ICONIC IQAIR DAILY FORECAST (3d | 7d switcher with AQI pills!)
+                    if (w.dailyNext5.isNotEmpty()) {
+                        item(key = "iq_daily") {
+                            IqAirDailyForecastCard(
+                                weather = w,
+                                show7Day = show7Day,
+                                onSelect7Day = { show7Day = it }
+                            )
+                        }
+                    }
+                }
+
+                // 6. CONTEXT-AWARE RECOMMENDATIONS CARD
+                item(key = "iq_recs") {
+                    ContextRecommendationsCard(
                         station = station,
                         weather = state.weather,
                         userContextMode = state.userContextMode,
@@ -203,21 +262,9 @@ fun HomeScreen(
                     )
                 }
 
-                // 3. HOURLY + 5-DAY WEATHER FORECAST CARD
-                state.weather?.let { w ->
-                    item(key = "av_weather") {
-                        AirVisualForecastCard(
-                            weather = w,
-                            aqiLevel = station.overallLevel,
-                            show5Day = show5Day,
-                            onToggle5Day = { show5Day = !show5Day }
-                        )
-                    }
-                }
-
-                // 4. COMPACT LIVE CROWD BAR
+                // 7. LIVE CROWD BAR
                 state.crowdSummary?.let { crowd ->
-                    item(key = "av_crowd") {
+                    item(key = "iq_crowd") {
                         AirVisualCrowdCard(
                             crowd = crowd,
                             userActivity = state.liveUserActivity,
@@ -226,11 +273,12 @@ fun HomeScreen(
                     }
                 }
 
-                // 5. CLEAN POLLUTANTS CARD
-                item(key = "av_pollutants_title") {
+                // 8. CLEAN POLLUTANTS GRID
+                item(key = "iq_pollutants_title") {
                     Text(
                         text = "დამაბინძურებლები",
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = VeloColors.TextPrimary
                     )
                 }
@@ -258,9 +306,9 @@ fun HomeScreen(
                     }
                 }
 
-                // 6. POLLUTED NEIGHBORHOODS RIGHT NOW
+                // 9. HOTSPOTS
                 if (state.mostPollutedNow.isNotEmpty()) {
-                    item(key = "av_hotspots") {
+                    item(key = "iq_hotspots") {
                         AirVisualHotspotsCard(
                             hotspots = state.mostPollutedNow,
                             onStationClick = onOpenDetails
@@ -273,42 +321,32 @@ fun HomeScreen(
 }
 
 @Composable
-private fun AirVisualHeroCard(
+private fun IqAirHeroCard(
     station: StationData,
+    usAqi: UsAqiResult,
     weather: WeatherSnapshot?,
     userContextMode: UserContextMode,
     recentScorePopup: ChangeAlert?,
-    liveClockFlow: StateFlow<String>,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
-    onOpenDetails: () -> Unit,
     onOpenContextPicker: () -> Unit,
-    onDismissScorePopup: () -> Unit,
-    onRefreshMyLocation: () -> Unit
+    onDismissScorePopup: () -> Unit
 ) {
-    val heroBrush = premiumHeroGradient(station.overallLevel)
-    val score = station.cycling.score
-    val contextAdvice = remember(userContextMode, station.code, station.overallLevel, station.cycling.score, weather?.temperatureC, weather?.rainNext3hMm, weather?.windKmh) {
+    val bannerColor = Color(usAqi.category.bannerBgHex)
+    val badgeColor = Color(usAqi.category.badgeBgHex)
+    val onBanner = Color(usAqi.category.onBannerHex)
+    val contextAdvice = remember(
+        userContextMode,
+        station.code,
+        station.overallLevel,
+        station.cycling.score,
+        weather?.temperatureC,
+        weather?.rainNext3hMm,
+        weather?.windKmh
+    ) {
         UserContextAdvisor.buildAdvice(userContextMode, station, weather)
     }
-    val pm25 = station.pollutants[PollutantType.PM25]?.latestValue
-    val mainPollutantText = if (pm25 != null) {
-        "PM2.5 • ${String.format("%.1f", pm25)} მკგ/მ³"
-    } else {
-        val dom = station.cycling.dominantPollutant
-        val v = dom?.let { station.pollutants[it]?.latestValue }
-        if (dom != null && v != null) "${dom.symbol} • ${String.format("%.1f", v)} ${dom.unitKa}" else "ცოცხალი მონაცემები"
-    }
-    val livePulse = rememberInfiniteTransition(label = "live_pulse")
-    val pulseAlpha by livePulse.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
+
     var animOverride by remember { mutableStateOf(AtmosphereMode.AUTO) }
     val activeAtmosphere = if (animOverride == AtmosphereMode.AUTO) {
         resolveLiveAtmosphere(weather, station.overallLevel)
@@ -318,146 +356,96 @@ private fun AirVisualHeroCard(
     val isStorm = (weather?.weatherCode ?: 0) in 95..99
 
     Card(
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-        border = BorderStroke(1.dp, VeloColors.Border.copy(alpha = 0.9f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
+        border = BorderStroke(1.dp, VeloColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // PREMIUM LUMINOUS GRADIENT HERO BANNER WITH LIVE WEATHER & AIR ANIMATIONS
+            // TOP IQAIR COLORED BANNER
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(heroBrush)
+                    .background(bannerColor)
             ) {
                 AtmosphericBackdropAnimation(
                     mode = activeAtmosphere,
-                    windKmh = weather?.windKmh ?: 12.0,
+                    windKmh = weather?.windKmh ?: 6.0,
                     isStorm = isStorm,
                     modifier = Modifier.matchParentSize()
                 )
 
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // Iconic IQAir inset square AQI badge
                         Surface(
-                            onClick = onRefreshMyLocation,
-                            shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.16f),
-                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
-                            modifier = Modifier.weight(1f, fill = false)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (station.code == "GPS") Icons.Rounded.MyLocation else Icons.Rounded.LocationOn,
-                                    contentDescription = "ჩემი ლოკაცია",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = station.displayName(),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.Black.copy(alpha = 0.20f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .alpha(pulseAlpha)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFA7F3D0))
-                                )
-                                LiveClockText(
-                                    liveClockFlow = liveClockFlow,
-                                    fallbackText = station.lastUpdated.formatGeorgiaTime()
-                                )
-                            }
-                        }
-
-                        if (station.code != "EST" && station.code != "GPS") {
-                            IconButton(
-                                onClick = onToggleFavorite,
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                    contentDescription = "რჩეული",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color.White.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f))
+                            shape = RoundedCornerShape(14.dp),
+                            color = badgeColor
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                                modifier = Modifier
+                                    .widthIn(min = 78.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = if (score > 0) "$score" else "--",
+                                    text = if (usAqi.aqi > 0) "${usAqi.aqi}" else "--",
                                     style = MaterialTheme.typography.displaySmall.copy(
-                                        fontSize = 40.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontSize = 34.sp,
+                                        fontWeight = FontWeight.Medium
                                     ),
-                                    color = Color.White
+                                    color = onBanner
                                 )
                                 Text(
-                                    text = "ჰაერის ქულა",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.92f)
+                                    text = "US AQI",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                    color = onBanner.copy(alpha = 0.85f)
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(16.dp))
+                        Spacer(modifier = Modifier.width(14.dp))
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = station.overallLevel.labelKa,
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = Color.White
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = mainPollutantText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.92f)
-                            )
-                            Spacer(modifier = Modifier.height(5.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = usAqi.category.labelKa,
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = onBanner,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (station.code != "EST" && station.code != "GPS") {
+                                    IconButton(
+                                        onClick = onToggleFavorite,
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                            contentDescription = "რჩეული",
+                                            tint = onBanner,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             Surface(
                                 onClick = {
                                     val cycle = listOf(
@@ -472,18 +460,20 @@ private fun AirVisualHeroCard(
                                     animOverride = cycle[nextIdx]
                                 },
                                 shape = RoundedCornerShape(50),
-                                color = Color.White.copy(alpha = 0.18f),
-                                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f))
+                                color = Color.Black.copy(alpha = 0.10f)
                             ) {
                                 Text(
-                                    text = activeAtmosphere.labelKa + if (animOverride == AtmosphereMode.AUTO) " • ავტო" else " • ეფექტი",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    text = activeAtmosphere.labelKa,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = onBanner,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
                         }
 
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        // Dynamic 3D floating context mascot
                         Animated3DMascotBadge(
                             mode = userContextMode,
                             level = station.overallLevel,
@@ -493,46 +483,38 @@ private fun AirVisualHeroCard(
                         )
                     }
 
+                    // Inline score-change recommendation popup bubble (if triggered)
                     AnimatedVisibility(visible = recentScorePopup != null) {
                         val pop = recentScorePopup
                         if (pop != null) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color.White.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.48f)),
-                                modifier = Modifier.fillMaxWidth()
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.Black.copy(alpha = 0.12f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(text = pop.emoji, fontSize = 20.sp)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        val prev = pop.prevScore
-                                        val cur = pop.score ?: score
-                                        val badge = if (prev != null && prev > 0 && prev != cur) "$prev → $cur ქულა" else "$cur/100 ქულა"
-                                        Text(
-                                            text = "ახალი რეკომენდაცია • $badge",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
-                                        Text(
-                                            text = pop.adviceKa,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.95f)
-                                        )
-                                    }
+                                    Text(text = pop.emoji, fontSize = 18.sp)
+                                    Text(
+                                        text = pop.adviceKa,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = onBanner,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     IconButton(
                                         onClick = onDismissScorePopup,
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(22.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
                                             contentDescription = "დახურვა",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
+                                            tint = onBanner,
+                                            modifier = Modifier.size(15.dp)
                                         )
                                     }
                                 }
@@ -540,35 +522,84 @@ private fun AirVisualHeroCard(
                         }
                     }
 
-                    HeroHourlyScoresAndGuide(station = station)
+                    HorizontalDivider(color = onBanner.copy(alpha = 0.12f))
+
+                    // Signature IQAir Main Pollutant Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "მთავარი დამაბინძურებელი:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = onBanner.copy(alpha = 0.88f)
+                        )
+                        val mainSym = usAqi.mainPollutant?.symbol ?: "PM2.5"
+                        val mainValStr = usAqi.mainValue?.let { String.format("%.1f", it) } ?: "—"
+                        val mainUnit = usAqi.mainPollutant?.unitKa ?: "მკგ/მ³"
+                        Text(
+                            text = "$mainSym   $mainValStr $mainUnit",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = onBanner
+                        )
+                    }
                 }
             }
 
-            // PREMIUM WEATHER & ANALYTICS FOOTER STRIP
+            // BOTTOM CRISP WHITE WEATHER STRIP (exact IQAir 3-column layout!)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(VeloColors.Surface)
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (weather != null) {
-                    Text(
-                        text = "${EmojiHelper.weatherEmoji(weather.weatherCode)} ${String.format("%.0f", weather.temperatureC)}°C",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = VeloColors.TextPrimary
-                    )
-                    Text(
-                        text = "💨 ${weather.windKmh.toInt()} კმ/სთ",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VeloColors.TextSecondary
-                    )
-                    Text(
-                        text = "💧 ${weather.humidityPct}%",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VeloColors.TextSecondary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(text = EmojiHelper.weatherEmoji(weather.weatherCode), fontSize = 18.sp)
+                        Text(
+                            text = "${String.format("%.0f", weather.temperatureC)}°",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = VeloColors.TextPrimary
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Navigation,
+                            contentDescription = null,
+                            tint = Color(0xFF64748B),
+                            modifier = Modifier
+                                .size(15.dp)
+                                .rotate(weather.windDirDeg.toFloat())
+                        )
+                        Text(
+                            text = "${String.format("%.0f", weather.windKmh)} კმ/სთ",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = VeloColors.TextPrimary
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(text = "💧", fontSize = 15.sp)
+                        Text(
+                            text = "${weather.humidityPct}%",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = VeloColors.TextPrimary
+                        )
+                    }
                 } else {
                     Text(
                         text = "ამინდი იტვირთება...",
@@ -576,27 +607,177 @@ private fun AirVisualHeroCard(
                         color = VeloColors.TextMuted
                     )
                 }
+            }
+        }
+    }
+}
 
-                Surface(
-                    onClick = onOpenDetails,
-                    shape = RoundedCornerShape(50),
-                    color = VeloColors.AccentTeal.copy(alpha = 0.10f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
+@Composable
+private fun IqAirStationsStripCard(
+    stations: List<StationData>,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = VeloColors.Surface,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, VeloColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Overlapping colored status badges (IQAir contributors look)
+            val preview = stations.take(5)
+            Box(modifier = Modifier.width((24 + (preview.size - 1).coerceAtLeast(0) * 16).dp).height(26.dp)) {
+                preview.forEachIndexed { idx, st ->
+                    val stAqi = UsAqiCalculator.computeForStation(st)
+                    Box(
+                        modifier = Modifier
+                            .offset(x = (idx * 16).dp)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .padding(1.5.dp)
+                            .clip(CircleShape)
+                            .background(Color(stAqi.category.pillBgHex)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Analytics,
-                            contentDescription = null,
-                            tint = VeloColors.AccentTeal,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "გრაფიკი",
+                            text = st.code.take(2),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                            color = Color(stAqi.category.pillTextHex),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${stations.size} მონიტორინგის სადგური",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = VeloColors.TextPrimary
+                )
+                Text(
+                    text = "30-დღიანი გრაფიკი და წლიური სტატისტიკა",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VeloColors.TextMuted
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = VeloColors.TextMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun IqAirHourlyForecastCard(
+    weather: WeatherSnapshot,
+    currentUsAqi: Int
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, VeloColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(vertical = 16.dp)) {
+            Text(
+                text = "საათობრივი პროგნოზი",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = VeloColors.TextSecondary,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                weather.hourlyNext12.forEachIndexed { idx, h ->
+                    val aqiVal = if (h.hourLabel == "ახლა" && currentUsAqi > 0) {
+                        currentUsAqi
+                    } else {
+                        h.usAqi ?: currentUsAqi
+                    }
+                    val cat = UsAqiCalculator.categoryForAqi(aqiVal)
+                    Column(
+                        modifier = Modifier
+                            .width(62.dp)
+                            .padding(horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = h.hourLabel,
                             style = MaterialTheme.typography.labelMedium,
-                            color = VeloColors.AccentTeal
+                            fontWeight = if (h.hourLabel == "ახლა") FontWeight.SemiBold else FontWeight.Normal,
+                            color = VeloColors.TextSecondary,
+                            maxLines = 1
+                        )
+                        // Iconic colored US AQI pill
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(cat.pillBgHex),
+                            modifier = Modifier.widthIn(min = 42.dp)
+                        ) {
+                            Text(
+                                text = if (aqiVal > 0) "$aqiVal" else "--",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(cat.pillTextHex),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Text(text = EmojiHelper.weatherEmoji(h.weatherCode), fontSize = 20.sp)
+                        Text(
+                            text = "${String.format("%.0f", h.tempC)}°",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = VeloColors.TextPrimary
+                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Rounded.Navigation,
+                                contentDescription = null,
+                                tint = Color(0xFF64748B),
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .rotate(h.windDirDeg.toFloat())
+                            )
+                            Text(
+                                text = "${String.format("%.1f", h.windKmh)}\nკმ/სთ",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                color = VeloColors.TextSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(text = "💧", fontSize = 12.sp)
+                            Text(
+                                text = "${h.humidityPct}%",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = VeloColors.TextSecondary
+                            )
+                        }
+                    }
+                    if (idx < weather.hourlyNext12.lastIndex) {
+                        VerticalDivider(
+                            modifier = Modifier.height(170.dp),
+                            color = VeloColors.Border.copy(alpha = 0.7f),
+                            thickness = 1.dp
                         )
                     }
                 }
@@ -606,31 +787,22 @@ private fun AirVisualHeroCard(
 }
 
 @Composable
-private fun HeroHourlyScoresAndGuide(station: StationData) {
-    val hourlyScores = remember(station.code, station.lastUpdated, station.cycling.score) {
-        CyclingAdvisor.computeHourlyScores24h(station.pollutants, station.cycling.score)
-    }
-    val scrollState = rememberScrollState()
-    LaunchedEffect(hourlyScores.size, station.code) {
-        scrollState.scrollTo(scrollState.maxValue)
-    }
-
-    fun dotColor(score: Int): Color = when {
-        score >= 80 -> Color(0xFF6EE7B7)
-        score >= 65 -> Color(0xFFBEF264)
-        score >= 45 -> Color(0xFFFDE047)
-        else -> Color(0xFFFCA5A5)
-    }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color.Black.copy(alpha = 0.18f),
-        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
+private fun IqAirDailyForecastCard(
+    weather: WeatherSnapshot,
+    show7Day: Boolean,
+    onSelect7Day: (Boolean) -> Unit
+) {
+    val visibleDays = if (show7Day) weather.dailyNext5.take(7) else weather.dailyNext5.take(3)
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, VeloColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -638,156 +810,150 @@ private fun HeroHourlyScoresAndGuide(station: StationData) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "24 სთ-ის ქულები",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.92f)
+                    text = "დღიური პროგნოზი",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = VeloColors.TextSecondary
                 )
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.14f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF6EE7B7))
-                        )
-                        Text(
-                            text = "✓ სეირნობა: 65+",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = Color.White
-                        )
-                    }
+                    Text(
+                        text = "3 დღ",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (!show7Day) FontWeight.Bold else FontWeight.Normal,
+                        color = if (!show7Day) VeloColors.TextPrimary else VeloColors.TextMuted,
+                        modifier = Modifier.clickable { onSelect7Day(false) }
+                    )
+                    Text(text = "|", color = VeloColors.Border)
+                    Text(
+                        text = "7 დღ",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (show7Day) FontWeight.Bold else FontWeight.Normal,
+                        color = if (show7Day) VeloColors.TextPrimary else VeloColors.TextMuted,
+                        modifier = Modifier.clickable { onSelect7Day(true) }
+                    )
                 }
             }
 
-            if (hourlyScores.isNotEmpty()) {
+            visibleDays.forEachIndexed { idx, d ->
+                val aqiVal = d.usAqi ?: weather.openMeteoUsAqi ?: 0
+                val cat = UsAqiCalculator.categoryForAqi(aqiVal)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(scrollState),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    hourlyScores.forEach { item ->
-                        Surface(
-                            shape = RoundedCornerShape(11.dp),
-                            color = if (item.isNow) Color.White.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.10f),
-                            border = if (item.isNow) BorderStroke(0.9.dp, Color.White.copy(alpha = 0.72f)) else null
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(min = 42.dp)
-                                    .padding(horizontal = 7.dp, vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = item.hourLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = "${item.score}",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 1
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor(item.score))
-                                )
-                            }
-                        }
+                    Text(
+                        text = d.dayLabelKa,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = VeloColors.TextPrimary,
+                        modifier = Modifier.weight(1.1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(7.dp),
+                        color = Color(cat.pillBgHex),
+                        modifier = Modifier.widthIn(min = 40.dp)
+                    ) {
+                        Text(
+                            text = if (aqiVal > 0) "$aqiVal" else "--",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(cat.pillTextHex),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(text = EmojiHelper.weatherEmoji(d.weatherCode), fontSize = 18.sp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = "${String.format("%.0f", d.maxTempC)}°",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = VeloColors.TextPrimary,
+                        modifier = Modifier.width(28.dp)
+                    )
+                    Text(
+                        text = "${String.format("%.0f", d.minTempC)}°",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = VeloColors.TextMuted,
+                        modifier = Modifier.width(28.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${String.format("%.0f", d.maxWindKmh)} კმ/სთ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VeloColors.TextSecondary,
+                        modifier = Modifier.widthIn(min = 52.dp)
+                    )
+                    Text(
+                        text = "💧${d.rainProbPct}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VeloColors.TextSecondary
+                    )
                 }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ScoreScaleLegendItem(color = Color(0xFF6EE7B7), label = "80+ იდეალ.")
-                ScoreScaleLegendItem(color = Color(0xFFBEF264), label = "65+ კარგი")
-                ScoreScaleLegendItem(color = Color(0xFFFDE047), label = "45–64 მშვიდი")
-                ScoreScaleLegendItem(color = Color(0xFFFCA5A5), label = "<45 მოერიდ.")
+                if (idx < visibleDays.lastIndex) {
+                    HorizontalDivider(color = VeloColors.Border.copy(alpha = 0.6f))
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ScoreScaleLegendItem(color: Color, label: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-            color = Color.White.copy(alpha = 0.90f),
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
 private fun LiveClockText(
     liveClockFlow: StateFlow<String>,
-    fallbackText: String
+    fallbackText: String,
+    color: Color = Color.White
 ) {
     val liveClockKa by liveClockFlow.collectAsStateWithLifecycle()
     Text(
         text = if (liveClockKa.isNotBlank()) "LIVE $liveClockKa" else fallbackText,
         style = MaterialTheme.typography.labelSmall,
-        color = Color.White
+        color = color
     )
 }
 
 @Composable
-private fun AirVisualRecommendationsCard(
+private fun ContextRecommendationsCard(
     station: StationData,
     weather: WeatherSnapshot?,
     userContextMode: UserContextMode,
     onOpenContextPicker: () -> Unit,
     onOpenClimbs: () -> Unit
 ) {
-    val advice = remember(userContextMode, station.code, station.overallLevel, station.cycling.score, station.walking.score, weather?.temperatureC, weather?.rainNext3hMm, weather?.windKmh) {
+    val advice = remember(
+        userContextMode,
+        station.code,
+        station.overallLevel,
+        station.cycling.score,
+        station.walking.score,
+        weather?.temperatureC,
+        weather?.rainNext3hMm,
+        weather?.windKmh
+    ) {
         UserContextAdvisor.buildAdvice(userContextMode, station, weather)
     }
 
     fun toneColor(tone: RecTone): Color = when (tone) {
-        RecTone.GOOD -> Color(0xFF10B981)
-        RecTone.CAUTION -> Color(0xFFF59E0B)
-        RecTone.WARN -> Color(0xFFEF4444)
-        RecTone.INFO -> Color(0xFF0EA5E9)
+        RecTone.GOOD -> Color(0xFF059669)
+        RecTone.CAUTION -> Color(0xFFD97706)
+        RecTone.WARN -> Color(0xFFDC2626)
+        RecTone.INFO -> Color(0xFF0284C7)
     }
 
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         border = BorderStroke(1.dp, VeloColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -854,9 +1020,8 @@ private fun AirVisualRecommendationsCard(
             }
 
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = VeloColors.AccentTeal.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.18f)),
+                shape = RoundedCornerShape(12.dp),
+                color = VeloColors.SurfaceElevated,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -879,114 +1044,34 @@ private fun RecMiniTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = VeloColors.SurfaceElevated,
         border = BorderStroke(1.dp, accent.copy(alpha = 0.22f)),
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(text = emoji, style = MaterialTheme.typography.titleMedium)
             }
-            Spacer(modifier = Modifier.width(9.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Column {
                 Text(text = title, style = MaterialTheme.typography.labelSmall, color = VeloColors.TextMuted)
-                Text(text = value, style = MaterialTheme.typography.labelLarge, color = VeloColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-@Composable
-private fun AirVisualForecastCard(
-    weather: WeatherSnapshot,
-    aqiLevel: AqiLevel,
-    show5Day: Boolean,
-    onToggle5Day: () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-        border = BorderStroke(1.dp, VeloColors.Border),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("საათობრივი პროგნოზი", style = MaterialTheme.typography.titleMedium, color = VeloColors.TextPrimary)
                 Text(
-                    text = if (show5Day) "5 დღე ▲" else "5 დღე ▼",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = VeloColors.AccentTeal,
-                    modifier = Modifier.clickable(onClick = onToggle5Day)
+                    text = value,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = VeloColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            Text(
-                text = weather.syncedWeatherAirAdviceKa(aqiLevel),
-                style = MaterialTheme.typography.bodySmall,
-                color = VeloColors.TextSecondary
-            )
-
-            if (weather.hourlyNext12.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    weather.hourlyNext12.forEach { h ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (h.hourLabel == "ახლა") VeloColors.AccentTeal.copy(alpha = 0.12f) else VeloColors.SurfaceElevated,
-                            border = BorderStroke(1.dp, if (h.hourLabel == "ახლა") VeloColors.AccentTeal else VeloColors.Border)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(h.hourLabel, style = MaterialTheme.typography.labelSmall, color = VeloColors.TextSecondary)
-                                Text(EmojiHelper.weatherEmoji(h.weatherCode), style = MaterialTheme.typography.titleMedium)
-                                Text("${String.format("%.0f", h.tempC)}°", style = MaterialTheme.typography.titleSmall, color = VeloColors.TextPrimary)
-                                Text(
-                                    text = if (h.rainProbPct >= 15) "${h.rainProbPct}%💧" else "${h.windKmh.toInt()}კმ",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = VeloColors.TextMuted
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = show5Day) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HorizontalDivider(color = VeloColors.Border)
-                    weather.dailyNext5.forEach { d ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(d.dayLabelKa, style = MaterialTheme.typography.labelLarge, color = VeloColors.TextPrimary, modifier = Modifier.weight(1f))
-                            Text(d.conditionKa, style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary, modifier = Modifier.weight(1f))
-                            Text("${String.format("%.0f", d.minTempC)}° / ${String.format("%.0f", d.maxTempC)}°", style = MaterialTheme.typography.labelLarge, color = VeloColors.AccentTeal)
-                        }
-                    }
-                }
             }
         }
     }
@@ -999,9 +1084,9 @@ private fun AirVisualCrowdCard(
     onSelectActivity: (LiveUserActivity) -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         border = BorderStroke(1.dp, VeloColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1044,42 +1129,59 @@ private fun PollutantTile(
     modifier: Modifier = Modifier
 ) {
     val level = reading?.level ?: AqiLevel.NO_DATA
-    val c = airVisualBannerColor(level)
     val value = reading?.latestValue
+    val subAqi = value?.let { UsAqiCalculator.pollutantToUsAqi(type, it) }
+    val c = if (subAqi != null) Color(UsAqiCalculator.categoryForAqi(subAqi).pillBgHex) else level.color
+    val textC = if (subAqi != null) Color(UsAqiCalculator.categoryForAqi(subAqi).pillTextHex) else level.onColor
     val progress = if (value != null) (value / type.scaleMax).toFloat().coerceIn(0.04f, 1f) else 0f
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         border = BorderStroke(1.dp, if (isExpanded) c else VeloColors.Border),
         modifier = modifier.clickable(onClick = onClick)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(type.symbol, style = MaterialTheme.typography.titleSmall, color = VeloColors.TextPrimary)
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = c.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = level.shortKa,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
+                if (subAqi != null) {
+                    Surface(shape = RoundedCornerShape(6.dp), color = c) {
+                        Text(
+                            text = "AQI $subAqi",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = textC,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(if (value != null) String.format("%.1f", value) else "—", style = MaterialTheme.typography.headlineSmall, color = VeloColors.TextPrimary)
+                Text(
+                    if (value != null) String.format("%.1f", value) else "—",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = VeloColors.TextPrimary
+                )
                 Spacer(modifier = Modifier.width(4.dp))
-                Text(type.unitKa, style = MaterialTheme.typography.labelSmall, color = VeloColors.TextMuted, modifier = Modifier.padding(bottom = 2.dp))
+                Text(
+                    type.unitKa,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VeloColors.TextMuted,
+                    modifier = Modifier.padding(bottom = 2.dp)
+                )
             }
             Spacer(modifier = Modifier.height(6.dp))
             LinearProgressIndicator(
                 progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(50)),
                 color = c,
                 trackColor = VeloColors.SurfaceElevated
             )
@@ -1090,7 +1192,14 @@ private fun PollutantTile(
                     Text(type.descriptionKa, style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.Top) {
-                        Icon(Icons.Rounded.Air, contentDescription = null, tint = VeloColors.AccentTeal, modifier = Modifier.size(13.dp).padding(top = 2.dp))
+                        Icon(
+                            Icons.Rounded.Air,
+                            contentDescription = null,
+                            tint = VeloColors.AccentTeal,
+                            modifier = Modifier
+                                .size(13.dp)
+                                .padding(top = 2.dp)
+                        )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(type.cyclingImpactKa, style = MaterialTheme.typography.bodySmall, color = VeloColors.AccentTeal)
                     }
@@ -1106,20 +1215,22 @@ private fun AirVisualHotspotsCard(
     onStationClick: (StationData) -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         border = BorderStroke(1.dp, VeloColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Warning, contentDescription = null, tint = Color(0xFFF97316), modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Warning, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("უბნები დაბინძურების მიხედვით", style = MaterialTheme.typography.titleSmall, color = VeloColors.TextPrimary)
+                Text("უბნები US AQI-ს მიხედვით", style = MaterialTheme.typography.titleSmall, color = VeloColors.TextPrimary)
             }
             hotspots.forEach { st ->
-                val c = airVisualBannerColor(st.overallLevel)
+                val stAqi = UsAqiCalculator.computeForStation(st)
+                val pillBg = Color(stAqi.category.pillBgHex)
+                val pillText = Color(stAqi.category.pillTextHex)
                 Surface(
                     onClick = { onStationClick(st) },
                     shape = RoundedCornerShape(12.dp),
@@ -1130,14 +1241,30 @@ private fun AirVisualHotspotsCard(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(c))
+                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(pillBg))
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(st.displayName(), style = MaterialTheme.typography.labelLarge, color = VeloColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${st.cityKa} • ქულა ${st.cycling.score}/100", style = MaterialTheme.typography.labelSmall, color = VeloColors.TextSecondary)
+                            Text(
+                                st.displayName(),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = VeloColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${st.cityKa} • ${stAqi.category.labelKa}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VeloColors.TextSecondary
+                            )
                         }
-                        Surface(shape = RoundedCornerShape(50), color = c) {
-                            Text(st.overallLevel.shortKa, style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                        Surface(shape = RoundedCornerShape(8.dp), color = pillBg) {
+                            Text(
+                                text = "${stAqi.aqi} AQI",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = pillText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
