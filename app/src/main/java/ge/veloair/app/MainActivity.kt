@@ -527,6 +527,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     onSetLiveActivity = vm::setLiveUserActivity,
                                     onOpenDetails = vm::openStationDetails,
                                     onOpenClimbs = { vm.selectTab(AppTab.CLIMBS) },
+                                    onOpenBusSearch = vm::openMapBusSearch,
                                     onOpenContextPicker = vm::openContextPicker,
                                     onDismissScorePopup = vm::dismissScorePopup,
                                     onRefreshMyLocation = { requestOrOpenLocation() },
@@ -555,6 +556,8 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     },
                                     onOpenDetails = vm::openStationDetails,
                                     onClearMapTarget = vm::clearMapFocusTarget,
+                                    autoFocusBusSearch = state.focusMapBusSearch,
+                                    onConsumedBusSearchFocus = vm::clearMapBusSearchFocus,
                                     onRequestMyLocation = { requestOrOpenLocation() },
                                     modifier = contentModifier
                                 )

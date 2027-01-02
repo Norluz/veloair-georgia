@@ -95,6 +95,7 @@ fun HomeScreen(
     onSetLiveActivity: (LiveUserActivity) -> Unit,
     onOpenDetails: (StationData) -> Unit,
     onOpenClimbs: () -> Unit,
+    onOpenBusSearch: () -> Unit = {},
     onOpenContextPicker: () -> Unit,
     onDismissScorePopup: () -> Unit,
     onRefreshMyLocation: () -> Unit,
@@ -226,6 +227,57 @@ fun HomeScreen(
                         stations = state.stations,
                         onClick = { onOpenDetails(station) }
                     )
+                }
+
+                // 3b. QUICK BUS / MINIBUS NUMBER SEARCH SHORTCUT
+                item(key = "bus_search_shortcut") {
+                    Surface(
+                        onClick = onOpenBusSearch,
+                        shape = RoundedCornerShape(16.dp),
+                        color = VeloColors.Surface,
+                        border = BorderStroke(1.dp, Color(0xFF00B38B).copy(alpha = 0.35f)),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(11.dp),
+                                color = Color(0xFF00B38B),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(text = "🚌", fontSize = 18.sp)
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "ავტობუსის ნომრით ძიება",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = VeloColors.TextPrimary
+                                )
+                                Text(
+                                    text = "ჩაწერეთ № (326, 401...) — ზუსტი წამები და რუკა",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VeloColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "→",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF00B38B)
+                            )
+                        }
+                    }
                 }
 
                 // 4. ICONIC IQAIR HOURLY FORECAST (with colored US AQI pills, wind dir & humidity!)

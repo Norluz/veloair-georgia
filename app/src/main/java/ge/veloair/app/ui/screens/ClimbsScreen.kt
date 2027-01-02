@@ -24,7 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DirectionsBike
+import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -184,7 +184,7 @@ fun ClimbsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = if (sec == RouteSection.CLIMBS) Icons.Rounded.DirectionsBike else Icons.Rounded.DirectionsWalk,
+                                imageVector = if (sec == RouteSection.CLIMBS) Icons.AutoMirrored.Rounded.DirectionsBike else Icons.Rounded.DirectionsWalk,
                                 contentDescription = null,
                                 tint = if (selected) VeloColors.AccentTeal else VeloColors.TextSecondary,
                                 modifier = Modifier.size(18.dp)
@@ -666,7 +666,7 @@ private fun ClimbCard(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Rounded.DirectionsBike,
+                                    imageVector = Icons.AutoMirrored.Rounded.DirectionsBike,
                                     contentDescription = null,
                                     tint = airColor,
                                     modifier = Modifier.size(16.dp)

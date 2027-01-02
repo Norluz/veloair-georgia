@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -36,11 +37,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Layers
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terrain
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -84,6 +86,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -121,7 +125,9 @@ import ge.veloair.app.data.PlaceGeocoder
 import ge.veloair.app.data.PointAirEstimate
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.RouteNavigator
+import ge.veloair.app.data.RouteSearchEtaResult
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.TtcRouteRef
 import ge.veloair.app.data.UsAqiCalculator
 import ge.veloair.app.data.UserContextMode
 import ge.veloair.app.data.WeatherSnapshot
@@ -763,6 +769,8 @@ fun MapScreen(
     onOpenDetails: (StationData) -> Unit,
     onClearMapTarget: () -> Unit,
     onRequestMyLocation: () -> Unit,
+    autoFocusBusSearch: Boolean = false,
+    onConsumedBusSearchFocus: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -776,6 +784,7 @@ fun MapScreen(
     var showClimbsOverlay by remember { mutableStateOf(false) }
     var showParksOverlay by remember { mutableStateOf(true) }
     var showBusStopsOverlay by remember { mutableStateOf(true) }
+    var showExtraFilters by remember { mutableStateOf(false) }
     var currentZoom by remember { mutableDoubleStateOf(13.5) }
 
     var focusedStation by remember { mutableStateOf<StationData?>(null) }
@@ -1213,10 +1222,46 @@ fun MapScreen(
         }
     }
 
-    // Search state for buildings / streets / objects in Georgia
+    // Search state for TTC bus/minibus numbers + buildings / streets in Georgia
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
     var searchResults by remember { mutableStateOf<List<GeoPlaceResult>>(emptyList()) }
+    var routeSuggestions by remember { mutableStateOf<List<TtcRouteRef>>(emptyList()) }
+    var searchedRouteEta by remember { mutableStateOf<RouteSearchEtaResult?>(null) }
+    var selectedRouteDirIdx by remember { mutableIntStateOf(0) }
+    var isLoadingRouteEta by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(autoFocusBusSearch) {
+        if (autoFocusBusSearch) {
+            delay(200L)
+            runCatching { searchFocusRequester.requestFocus() }
+            onConsumedBusSearchFocus()
+        }
+    }
+
+    // Live 1-second ticker & 15-second refresh while searched route ETA card is open
+    LaunchedEffect(searchedRouteEta?.route?.id) {
+        val activeRouteId = searchedRouteEta?.route?.id ?: return@LaunchedEffect
+        var tick = 0
+        while (searchedRouteEta?.route?.id == activeRouteId) {
+            delay(1000L)
+            nowEpochMs = System.currentTimeMillis()
+            tick++
+            val cur = searchedRouteEta
+            if (tick % 15 == 0 && cur != null) {
+                val refLat = state.userLatLon?.first ?: state.selectedStation?.lat ?: 41.7151
+                val refLon = state.userLatLon?.second ?: state.selectedStation?.lon ?: 44.7871
+                val updated = BusStopService.fetchRouteNearestStopEta(cur.route, refLat, refLon)
+                if (updated != null && searchedRouteEta?.route?.id == activeRouteId) {
+                    val now = System.currentTimeMillis()
+                    updated.directions.forEach { d -> mergeArrivalTargets(d.nearestStop.copy(arrivals = d.arrivals), now) }
+                    searchedRouteEta = updated
+                    nowEpochMs = now
+                }
+            }
+        }
+    }
 
     LaunchedEffect(state.mapFocusTarget) {
         val target = state.mapFocusTarget
@@ -1270,10 +1315,51 @@ fun MapScreen(
             ?: LatLng(41.7151, 44.7871)
     }
 
+    fun selectSearchedRoute(route: TtcRouteRef) {
+        routeSuggestions = emptyList()
+        searchResults = emptyList()
+        searchQuery = "№${route.shortName}"
+        focusManager.clearFocus()
+        focusedStation = null
+        focusedBusStop = null
+        tappedPointEstimate = null
+        focusedParkBusyness = null
+        isTrackingBusOnMap = false
+        onClearMapTarget()
+        isLoadingRouteEta = true
+        val refLat = state.userLatLon?.first ?: state.selectedStation?.lat ?: 41.7151
+        val refLon = state.userLatLon?.second ?: state.selectedStation?.lon ?: 44.7871
+        scope.launch {
+            val res = BusStopService.fetchRouteNearestStopEta(route, refLat, refLon)
+            isLoadingRouteEta = false
+            if (res != null) {
+                val now = System.currentTimeMillis()
+                res.directions.forEach { d ->
+                    mergeArrivalTargets(d.nearestStop.copy(arrivals = d.arrivals), now)
+                }
+                selectedRouteDirIdx = 0
+                searchedRouteEta = res
+                nowEpochMs = now
+                val dir = res.directions.firstOrNull()
+                if (dir != null) {
+                    animateCameraTo(dir.nearestStop.lat, dir.nearestStop.lon, zoom = 15.2)
+                }
+            }
+        }
+    }
+
     fun performSearch() {
         val q = searchQuery.trim()
-        if (q.length < 2) return
+        if (q.isEmpty()) return
         focusManager.clearFocus()
+        // If user entered a bus/minibus number (e.g. "326", "401", "№304"), jump directly to its live ETA!
+        val routeMatches = BusStopService.searchCachedRoutes(q)
+        val exactOrNumOnly = q.removePrefix("№").removePrefix("#").trim()
+        if (exactOrNumOnly.all { it.isDigit() } && routeMatches.isNotEmpty()) {
+            selectSearchedRoute(routeMatches.first())
+            return
+        }
+        if (q.length < 2) return
         scope.launch {
             isSearching = true
             searchResults = PlaceGeocoder.searchInGeorgia(q)
@@ -1720,12 +1806,19 @@ fun MapScreen(
                             value = searchQuery,
                             onValueChange = {
                                 searchQuery = it
-                                if (it.isBlank()) searchResults = emptyList()
+                                if (it.isBlank()) {
+                                    searchResults = emptyList()
+                                    routeSuggestions = emptyList()
+                                } else {
+                                    routeSuggestions = BusStopService.searchCachedRoutes(it)
+                                }
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester),
                             placeholder = {
                                 Text(
-                                    text = "მოძებნე შენობა, ქუჩა, ობიექტი...",
+                                    text = "ავტობუსის № (326, 401) ან ქუჩა...",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = VeloColors.TextMuted,
                                     maxLines = 1,
@@ -1751,6 +1844,7 @@ fun MapScreen(
                                         IconButton(onClick = {
                                             searchQuery = ""
                                             searchResults = emptyList()
+                                            routeSuggestions = emptyList()
                                         }) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
@@ -1772,6 +1866,56 @@ fun MapScreen(
                                 unfocusedTextColor = VeloColors.TextPrimary
                             )
                         )
+
+                        if (routeSuggestions.isNotEmpty()) {
+                            HorizontalDivider(color = VeloColors.Border)
+                            routeSuggestions.forEach { rt ->
+                                val rtColor = if (rt.isMinibus) Color(0xFF0033B4) else Color(0xFF00B38B)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { selectSearchedRoute(rt) }
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(shape = RoundedCornerShape(9.dp), color = rtColor) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (rt.isMinibus) {
+                                                TtcMinibusVectorIcon(tint = Color.White, modifier = Modifier.size(13.dp))
+                                            } else {
+                                                TtcBusVectorIcon(tint = Color.White, modifier = Modifier.size(13.dp))
+                                            }
+                                            Text(
+                                                text = rt.shortName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = rt.longName.ifBlank { if (rt.isMinibus) "მიკროავტობუსი" else "ავტობუსი" },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = VeloColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (rt.isMinibus) "მიკროავტობუსი • უახლოესი გაჩერება" else "ავტობუსი • უახლოესი გაჩერება",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = VeloColors.TextMuted
+                                        )
+                                    }
+                                    BlinkingLiveGreenDot(sizeDp = 6)
+                                }
+                            }
+                        }
 
                         if (searchResults.isNotEmpty()) {
                             HorizontalDivider(color = VeloColors.Border)
@@ -1833,14 +1977,14 @@ fun MapScreen(
                     }
                 }
 
-                // Clean High-Contrast Map Style & Overlay Chips (including Bus Stops & Park Busyness!)
+                // Clean Single-Row Quick Chips (decluttered for maximum open map space!)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    IhaeriMapStyle.entries.forEach { mode ->
+                    listOf(IhaeriMapStyle.VECTOR, IhaeriMapStyle.SAT_VECTOR_HYBRID).forEach { mode ->
                         val selected = activeStyle == mode
                         FilterChip(
                             selected = selected,
@@ -1869,7 +2013,7 @@ fun MapScreen(
                             val next = !showBusStopsOverlay
                             showBusStopsOverlay = next
                             if (!next) {
-                                focusedBusStop = null
+                                closeAllBusTracking()
                                 nearbyBusStops = emptyList()
                             } else {
                                 mapLibreRef?.cameraPosition?.let { cam ->
@@ -1891,7 +2035,7 @@ fun MapScreen(
                         },
                         label = { Text("ავტობუსები", style = MaterialTheme.typography.labelSmall) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFF0284C7),
+                            selectedContainerColor = Color(0xFF00B38B),
                             selectedLabelColor = Color.White,
                             selectedLeadingIconColor = Color.White,
                             containerColor = VeloColors.Surface.copy(alpha = 0.96f),
@@ -1919,60 +2063,111 @@ fun MapScreen(
                         )
                     )
 
+                    val hasExtraActive = showClimbsOverlay || state.mapFilterPollutant != null || activeStyle == IhaeriMapStyle.CLEAN
                     FilterChip(
-                        selected = showClimbsOverlay,
-                        onClick = { showClimbsOverlay = !showClimbsOverlay },
+                        selected = showExtraFilters || hasExtraActive,
+                        onClick = { showExtraFilters = !showExtraFilters },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.Terrain,
+                                imageVector = Icons.Rounded.Tune,
                                 contentDescription = null,
                                 modifier = Modifier.size(15.dp)
                             )
                         },
-                        label = { Text("აღმართები", style = MaterialTheme.typography.labelSmall) },
+                        label = { Text("ფილტრი", style = MaterialTheme.typography.labelSmall) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFFD97706),
-                            selectedLabelColor = Color.White,
-                            selectedLeadingIconColor = Color.White,
+                            selectedContainerColor = if (isDark) VeloColors.AccentTeal else Color(0xFF0F172A),
+                            selectedLabelColor = if (isDark) Color(0xFF042F2E) else Color.White,
+                            selectedLeadingIconColor = if (isDark) Color(0xFF042F2E) else Color.White,
                             containerColor = VeloColors.Surface.copy(alpha = 0.96f),
                             labelColor = VeloColors.TextPrimary
                         )
                     )
                 }
 
-                // High-contrast Pollutant Filter Strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val activeFilterBg = if (isDark) VeloColors.AccentTeal else Color(0xFF0F172A)
-                    val activeFilterFg = if (isDark) Color(0xFF042F2E) else Color.White
-                    FilterChip(
-                        selected = state.mapFilterPollutant == null,
-                        onClick = { onFilterPollutant(null) },
-                        label = { Text("ყველა", style = MaterialTheme.typography.labelSmall) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = activeFilterBg,
-                            selectedLabelColor = activeFilterFg,
-                            containerColor = VeloColors.Surface.copy(alpha = 0.95f),
-                            labelColor = VeloColors.TextPrimary
-                        )
-                    )
-                    PollutantType.entries.forEach { pType ->
-                        val selected = state.mapFilterPollutant == pType
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onFilterPollutant(pType) },
-                            label = { Text(pType.symbol, style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = activeFilterBg,
-                                selectedLabelColor = activeFilterFg,
-                                containerColor = VeloColors.Surface.copy(alpha = 0.95f),
-                                labelColor = VeloColors.TextPrimary
-                            )
-                        )
+                // Collapsible extra filters panel (Clean style, Climbs & Pollutants)
+                AnimatedVisibility(visible = showExtraFilters) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = VeloColors.Surface.copy(alpha = 0.97f),
+                        shadowElevation = 4.dp,
+                        border = BorderStroke(1.dp, VeloColors.Border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = activeStyle == IhaeriMapStyle.CLEAN,
+                                    onClick = {
+                                        activeStyle = if (activeStyle == IhaeriMapStyle.CLEAN) IhaeriMapStyle.VECTOR else IhaeriMapStyle.CLEAN
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    },
+                                    label = { Text("სუფთა რუკა", style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = VeloColors.AccentTeal,
+                                        selectedLabelColor = Color.White,
+                                        selectedLeadingIconColor = Color.White,
+                                        containerColor = VeloColors.SurfaceElevated,
+                                        labelColor = VeloColors.TextPrimary
+                                    )
+                                )
+                                FilterChip(
+                                    selected = showClimbsOverlay,
+                                    onClick = { showClimbsOverlay = !showClimbsOverlay },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Terrain, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    },
+                                    label = { Text("აღმართები", style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFFD97706),
+                                        selectedLabelColor = Color.White,
+                                        selectedLeadingIconColor = Color.White,
+                                        containerColor = VeloColors.SurfaceElevated,
+                                        labelColor = VeloColors.TextPrimary
+                                    )
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val activeFilterBg = if (isDark) VeloColors.AccentTeal else Color(0xFF0F172A)
+                                val activeFilterFg = if (isDark) Color(0xFF042F2E) else Color.White
+                                FilterChip(
+                                    selected = state.mapFilterPollutant == null,
+                                    onClick = { onFilterPollutant(null) },
+                                    label = { Text("ყველა", style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = activeFilterBg,
+                                        selectedLabelColor = activeFilterFg,
+                                        containerColor = VeloColors.SurfaceElevated,
+                                        labelColor = VeloColors.TextPrimary
+                                    )
+                                )
+                                PollutantType.entries.forEach { pType ->
+                                    val selected = state.mapFilterPollutant == pType
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onFilterPollutant(pType) },
+                                        label = { Text(pType.symbol, style = MaterialTheme.typography.labelSmall) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = activeFilterBg,
+                                            selectedLabelColor = activeFilterFg,
+                                            containerColor = VeloColors.SurfaceElevated,
+                                            labelColor = VeloColors.TextPrimary
+                                        )
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2045,8 +2240,321 @@ fun MapScreen(
             val pt = tappedPointEstimate
             val busStop = focusedBusStop
             val route = activeRoute
+            val sRouteEta = searchedRouteEta
 
-            if (isNavigating && route != null) {
+            if (isLoadingRouteEta) {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = VeloColors.Surface.copy(alpha = 0.98f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                    border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.5.dp,
+                            color = Color(0xFF00B38B)
+                        )
+                        Text(
+                            text = "ვეძებთ უახლოეს გაჩერებას და ზუსტ დროს...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.TextPrimary
+                        )
+                    }
+                }
+            } else if (sRouteEta != null && !isTrackingBusOnMap && route == null) {
+                val rColor = Color(sRouteEta.colorHex)
+                val dir = sRouteEta.directions.getOrNull(selectedRouteDirIdx) ?: sRouteEta.directions.firstOrNull()
+                val firstArr = dir?.arrivals?.firstOrNull()
+                val firstRemSec = if (dir != null && firstArr != null) {
+                    val k = arrivalKey(dir.nearestStop.stopId, firstArr)
+                    val targetMs = arrivalTargets[k] ?: (dir.fetchedAtMs + firstArr.arrivalMinutes * 60_000L)
+                    ((targetMs - nowEpochMs) / 1000L).coerceAtLeast(0L)
+                } else {
+                    null
+                }
+                val walkMin = dir?.let { (it.walkDistanceM / 75.0).roundToInt().coerceAtLeast(1) }
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = VeloColors.Surface.copy(alpha = 0.99f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                    border = BorderStroke(1.2.dp, rColor.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        // Header
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = rColor
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (sRouteEta.route.isMinibus) {
+                                        TtcMinibusVectorIcon(tint = Color.White, modifier = Modifier.size(17.dp))
+                                    } else {
+                                        TtcBusVectorIcon(tint = Color.White, modifier = Modifier.size(17.dp))
+                                    }
+                                    Text(
+                                        text = sRouteEta.route.shortName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (sRouteEta.route.isMinibus) "მიკროავტობუსი" else "ავტობუსი",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = VeloColors.TextPrimary
+                                    )
+                                    BlinkingLiveGreenDot(sizeDp = 6)
+                                }
+                                Text(
+                                    text = sRouteEta.route.longName.ifBlank { "თბილისის მარშრუტი" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VeloColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val refLat = state.userLatLon?.first ?: state.selectedStation?.lat ?: 41.7151
+                                    val refLon = state.userLatLon?.second ?: state.selectedStation?.lon ?: 44.7871
+                                    scope.launch {
+                                        val updated = BusStopService.fetchRouteNearestStopEta(sRouteEta.route, refLat, refLon)
+                                        if (updated != null) {
+                                            val now = System.currentTimeMillis()
+                                            updated.directions.forEach { d ->
+                                                mergeArrivalTargets(d.nearestStop.copy(arrivals = d.arrivals), now)
+                                            }
+                                            searchedRouteEta = updated
+                                            nowEpochMs = now
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "განახლება", tint = rColor, modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(
+                                onClick = { searchedRouteEta = null },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "დახურვა", tint = VeloColors.TextSecondary, modifier = Modifier.size(19.dp))
+                            }
+                        }
+
+                        // Direction Switcher
+                        if (sRouteEta.directions.size > 1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                sRouteEta.directions.forEachIndexed { idx, d ->
+                                    val sel = idx == selectedRouteDirIdx
+                                    Surface(
+                                        onClick = {
+                                            selectedRouteDirIdx = idx
+                                            animateCameraTo(d.nearestStop.lat, d.nearestStop.lon, zoom = 15.2)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (sel) rColor.copy(alpha = 0.16f) else VeloColors.SurfaceElevated,
+                                        border = BorderStroke(1.dp, if (sel) rColor.copy(alpha = 0.65f) else VeloColors.Border),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "→ ${d.headsignKa}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (sel) rColor else VeloColors.TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Nearest Stop & Hero Countdown Panel
+                        if (dir != null) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = rColor.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, rColor.copy(alpha = 0.3f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "უახლოესი გაჩერება",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = VeloColors.TextMuted
+                                            )
+                                            Text(
+                                                text = dir.nearestStop.nameKa,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = VeloColors.TextPrimary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${formatDistKa(dir.walkDistanceM.toDouble())} • ფეხით ~$walkMin წთ",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = VeloColors.TextSecondary
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        if (firstArr != null && firstRemSec != null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (firstArr.realtime) Color(0xFF10B981).copy(alpha = 0.16f) else VeloColors.Surface,
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (firstArr.realtime) Color(0xFF10B981).copy(alpha = 0.5f) else VeloColors.Border
+                                                )
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        if (firstArr.realtime) BlinkingLiveGreenDot(sizeDp = 7)
+                                                        Text(
+                                                            text = BusStopService.formatRemainingSecondsKa(firstRemSec, firstArr.realtime),
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (firstArr.realtime) Color(0xFF059669) else VeloColors.TextPrimary
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = if (firstArr.realtime) "GPS ლაივ" else "განრიგი",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = VeloColors.TextMuted
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Text(
+                                                text = "რეისი არაა",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = VeloColors.TextMuted
+                                            )
+                                        }
+                                    }
+
+                                    // Upcoming next buses
+                                    if (dir.arrivals.size > 1) {
+                                        val nextTexts = dir.arrivals.drop(1).map { a ->
+                                            val k = arrivalKey(dir.nearestStop.stopId, a)
+                                            val tMs = arrivalTargets[k] ?: (dir.fetchedAtMs + a.arrivalMinutes * 60_000L)
+                                            val rem = ((tMs - nowEpochMs) / 1000L).coerceAtLeast(0L)
+                                            BusStopService.formatRemainingSecondsKa(rem, a.realtime)
+                                        }
+                                        Text(
+                                            text = "შემდეგი: ${nextTexts.joinToString(" • ")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = VeloColors.TextSecondary
+                                        )
+                                    }
+
+                                    if (firstRemSec != null && dir.walkDistanceM in 10..2500) {
+                                        Text(
+                                            text = BusStopService.formatHomeDepartureAdviceKa(firstRemSec, dir.walkDistanceM),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF059669)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val arrToTrack = firstArr ?: LiveBusArrival(
+                                            shortName = sRouteEta.route.shortName,
+                                            colorHex = sRouteEta.colorHex,
+                                            headsignKa = dir.headsignKa,
+                                            isMinibus = sRouteEta.route.isMinibus,
+                                            realtime = true,
+                                            arrivalMinutes = 0,
+                                            scheduledMinutes = null,
+                                            patternSuffix = dir.patternSuffix
+                                        )
+                                        val stopWithArrivals = dir.nearestStop.copy(
+                                            arrivals = dir.arrivals,
+                                            fetchedAtMs = dir.fetchedAtMs
+                                        )
+                                        searchedRouteEta = null
+                                        focusedBusStop = stopWithArrivals
+                                        trackedArrival = arrToTrack
+                                        liveTrackedVehicles = emptyList()
+                                        animatedLiveVehicles = emptyList()
+                                        trackedRoutePolyline = emptyList()
+                                        isTrackingBusOnMap = true
+                                        autoFollowLiveBus = true
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 9.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = rColor, contentColor = Color.White)
+                                ) {
+                                    Text("🗺️ რუკაზე თვალთვალი", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        searchedRouteEta = null
+                                        buildRouteTo(dir.nearestStop.lat, dir.nearestStop.lon, dir.nearestStop.nameKa, NavTravelMode.WALK)
+                                    },
+                                    modifier = Modifier.weight(0.9f),
+                                    contentPadding = PaddingValues(vertical = 9.dp),
+                                    border = BorderStroke(1.dp, rColor.copy(alpha = 0.55f))
+                                ) {
+                                    Text("🚶 გზა", style = MaterialTheme.typography.labelMedium, color = VeloColors.TextPrimary, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (isNavigating && route != null) {
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = VeloColors.Surface.copy(alpha = 0.98f)),
@@ -2923,7 +3431,7 @@ fun MapScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.DirectionsBike,
+                                        imageVector = Icons.AutoMirrored.Rounded.DirectionsBike,
                                         contentDescription = null,
                                         tint = accent,
                                         modifier = Modifier.size(15.dp)
@@ -3125,8 +3633,8 @@ fun MapScreen(
                 }
             }
 
-            // Legend Bar (hidden during active turn-by-turn navigation & live bus tracking for unobstructed view)
-            if (!isNavigating && !isTrackingBusOnMap) {
+            // Legend Bar (hidden whenever ANY card/panel is active for maximum clean open map!)
+            if (!isNavigating && !isTrackingBusOnMap && busStop == null && sRouteEta == null && !isLoadingRouteEta && pt == null && st == null && route == null) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = VeloColors.Surface.copy(alpha = 0.96f),

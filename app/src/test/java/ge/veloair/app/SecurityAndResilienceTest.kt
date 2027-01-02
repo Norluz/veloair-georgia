@@ -525,5 +525,25 @@ class SecurityAndResilienceTest {
         assertEquals(-120.95, decoded[1].second, 0.001)
         assertEquals(43.252, decoded[2].first, 0.001)
         assertEquals(-126.453, decoded[2].second, 0.001)
+
+        // Verify route-number search ranking & route pattern parsing
+        val matches = BusStopService.filterRoutesByQuery(routes, "№304")
+        assertEquals(1, matches.size)
+        assertEquals("304", matches[0].shortName)
+        assertEquals(listOf("304"), BusStopService.filterRoutesByQuery(routes, "3").map { it.shortName })
+
+        val patternsJson = """
+            {
+              "patterns": [
+                {"patternSuffix":"0:01","headsign":"სახელმწიფო უნივერსიტეტი"},
+                {"patternSuffix":"1:01","headsign":"ბარათაშვილის ქ."},
+                {"patternSuffix":"0:01","headsign":"დუბლიკატი"}
+              ]
+            }
+        """.trimIndent()
+        val patterns = BusStopService.parseTtcRoutePatternsJson(patternsJson)
+        assertEquals(2, patterns.size)
+        assertEquals("0:01", patterns[0].first)
+        assertEquals("ბარათაშვილის ქ.", patterns[1].second)
     }
 }

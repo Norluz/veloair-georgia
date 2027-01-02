@@ -49,6 +49,21 @@ data class LiveBusVehicle(
     val distanceToUserStopM: Int
 )
 
+data class RouteDirectionEta(
+    val patternSuffix: String,
+    val headsignKa: String,
+    val nearestStop: BusStopInfo,
+    val walkDistanceM: Int,
+    val arrivals: List<LiveBusArrival>,
+    val fetchedAtMs: Long
+)
+
+data class RouteSearchEtaResult(
+    val route: TtcRouteRef,
+    val colorHex: Long,
+    val directions: List<RouteDirectionEta>
+)
+
 data class BusStopInfo(
     val stopId: String,
     val nameKa: String,
@@ -341,6 +356,106 @@ object BusStopService {
             )
         }
         return result
+    }
+
+    fun searchCachedRoutes(query: String, limit: Int = 6): List<TtcRouteRef> {
+        val routes = cachedTtcRoutes ?: return emptyList()
+        return filterRoutesByQuery(routes, query, limit)
+    }
+
+    internal fun filterRoutesByQuery(
+        routes: List<TtcRouteRef>,
+        query: String,
+        limit: Int = 6
+    ): List<TtcRouteRef> {
+        val q = query.trim().removePrefix("№").removePrefix("#").trim()
+        if (q.isEmpty()) return emptyList()
+        return routes.filter {
+            it.shortName.contains(q, ignoreCase = true) ||
+                (q.length >= 3 && it.longName.contains(q, ignoreCase = true))
+        }.sortedWith(
+            compareBy<TtcRouteRef>(
+                { if (it.shortName.equals(q, ignoreCase = true)) 0 else if (it.shortName.startsWith(q, ignoreCase = true)) 1 else 2 },
+                { it.shortName.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 9999 },
+                { it.shortName }
+            )
+        ).take(limit)
+    }
+
+    internal fun parseTtcRoutePatternsJson(jsonStr: String): List<Pair<String, String>> {
+        val obj = runCatching { JSONObject(jsonStr) }.getOrNull() ?: return emptyList()
+        val arr = obj.optJSONArray("patterns") ?: return emptyList()
+        val seen = LinkedHashMap<String, String>()
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            val suffix = p.optString("patternSuffix").trim()
+            if (suffix.isBlank() || seen.containsKey(suffix)) continue
+            val headsign = p.optString("headsign").trim().ifBlank {
+                p.optJSONObject("lastStop")?.optString("name")?.trim().orEmpty()
+            }
+            seen[suffix] = headsign
+        }
+        return seen.entries.map { it.key to it.value }
+    }
+
+    suspend fun fetchRouteNearestStopEta(
+        route: TtcRouteRef,
+        userLat: Double,
+        userLon: Double
+    ): RouteSearchEtaResult? = withContext(Dispatchers.IO) {
+        if (!SafeHttpClient.isValidGeoCoord(userLat, userLon)) return@withContext null
+        val routeRaw = executeTtcGet("$TTC_V3_BASE_URL/routes/${route.id}?locale=ka") ?: return@withContext null
+        val patterns = parseTtcRoutePatternsJson(routeRaw).take(2)
+        if (patterns.isEmpty()) return@withContext null
+
+        val directions = mutableListOf<RouteDirectionEta>()
+        for ((suffix, headsign) in patterns) {
+            val stopsRaw = executeTtcGet(
+                "$TTC_V3_BASE_URL/routes/${route.id}/stops?patternSuffix=$suffix&locale=ka"
+            ) ?: continue
+            val stops = parseTtcStopsJson(stopsRaw)
+            if (stops.isEmpty()) continue
+            val closestPair = stops
+                .map { it to (AirInterpolator.haversineKm(userLat, userLon, it.lat, it.lon) * 1000.0).roundToInt() }
+                .minByOrNull { it.second } ?: continue
+            val nearestStop = closestPair.first.copy(distanceM = closestPair.second)
+
+            val arrWithRouteRaw = executeTtcGet(
+                "$TTC_BASE_URL/stops/${nearestStop.stopId}/arrival-times?locale=ka&routeId=${route.id}&ignoreScheduledArrivalTimes=false"
+            )
+            var matched = if (!arrWithRouteRaw.isNullOrBlank()) {
+                parseTtcArrivalTimesJson(arrWithRouteRaw)
+                    .filter { it.shortName.equals(route.shortName, ignoreCase = true) }
+            } else {
+                emptyList()
+            }
+            if (matched.isEmpty()) {
+                val arrAllRaw = executeTtcGet(
+                    "$TTC_BASE_URL/stops/${nearestStop.stopId}/arrival-times?locale=ka&ignoreScheduledArrivalTimes=false"
+                )
+                if (!arrAllRaw.isNullOrBlank()) {
+                    matched = parseTtcArrivalTimesJson(arrAllRaw)
+                        .filter { it.shortName.equals(route.shortName, ignoreCase = true) }
+                }
+            }
+            directions.add(
+                RouteDirectionEta(
+                    patternSuffix = suffix,
+                    headsignKa = headsign.ifBlank { route.longName },
+                    nearestStop = nearestStop,
+                    walkDistanceM = closestPair.second,
+                    arrivals = matched.take(4),
+                    fetchedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+
+        if (directions.isEmpty()) return@withContext null
+        RouteSearchEtaResult(
+            route = route,
+            colorHex = if (route.isMinibus) 0xFF0033B4L else 0xFF00B38BL,
+            directions = directions
+        )
     }
 
     suspend fun loadAllTtcRoutes(forceRefresh: Boolean = false): List<TtcRouteRef> = withContext(Dispatchers.IO) {

@@ -94,6 +94,7 @@ data class AirUiState(
     val activityMode: ActivityMode = ActivityMode.CYCLING,
     val mapFilterPollutant: PollutantType? = null,
     val mapFocusTarget: PointAirEstimate? = null,
+    val focusMapBusSearch: Boolean = false,
     val stationDetails: StationDetailsState? = null,
     val updateState: UpdateUiState = UpdateUiState(),
     val weather: WeatherSnapshot? = null,
@@ -688,6 +689,14 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearMapFocusTarget() {
         _uiState.update { it.copy(mapFocusTarget = null) }
+    }
+
+    fun openMapBusSearch() {
+        _uiState.update { it.copy(activeTab = AppTab.MAP, focusMapBusSearch = true) }
+    }
+
+    fun clearMapBusSearchFocus() {
+        _uiState.update { it.copy(focusMapBusSearch = false) }
     }
 
     fun openStationDetails(station: StationData) {
