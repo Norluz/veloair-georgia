@@ -108,7 +108,8 @@ data class AirUiState(
     val showContextPicker: Boolean = true,
     val isLocationPermissionGranted: Boolean = true,
     val isLocationServiceEnabled: Boolean = true,
-    val locationPromptDismissed: Boolean = false
+    val locationPromptDismissed: Boolean = false,
+    val isDarkTheme: Boolean = false
 ) {
     val cities: List<String> by lazy {
         val official = stations.map { it.cityKa }.distinct().sortedWith(
@@ -169,7 +170,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         AirUiState(
             selectedCity = alertPrefs.getSelectedCity(),
             alertSettings = alertPrefs.loadSettings(),
-            userProfile = profileStore.load()
+            userProfile = profileStore.load(),
+            isDarkTheme = alertPrefs.isDarkTheme()
         )
     )
     val uiState: StateFlow<AirUiState> = _uiState.asStateFlow()
@@ -522,6 +524,15 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         syncBackgroundMonitor(getApplication())
+    }
+
+    fun setDarkTheme(isDark: Boolean) {
+        alertPrefs.saveDarkTheme(isDark)
+        _uiState.update { it.copy(isDarkTheme = isDark) }
+    }
+
+    fun toggleDarkTheme() {
+        setDarkTheme(!_uiState.value.isDarkTheme)
     }
 
     fun previewSound(preset: AlertSoundPreset) {

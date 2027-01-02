@@ -641,7 +641,7 @@ private fun IqAirStationsStripCard(
                             .offset(x = (idx * 16).dp)
                             .size(24.dp)
                             .clip(CircleShape)
-                            .background(Color.White)
+                            .background(VeloColors.Surface)
                             .padding(1.5.dp)
                             .clip(CircleShape)
                             .background(Color(stAqi.category.pillBgHex)),

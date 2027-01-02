@@ -4,8 +4,10 @@ import ge.veloair.app.alerts.AlertSoundPreset
 import ge.veloair.app.data.AirInterpolator
 import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.AqiLevel
+import ge.veloair.app.data.BusStopService
 import ge.veloair.app.data.CyclingAdvisor
 import ge.veloair.app.data.EmojiHelper
+import ge.veloair.app.data.GeorgianWalkingSpots
 import ge.veloair.app.data.HourlyPoint
 import ge.veloair.app.data.LiveCrowdRadar
 import ge.veloair.app.data.PollutantReading
@@ -361,5 +363,86 @@ class SecurityAndResilienceTest {
         assertEquals(UsAqiCategory.GOOD, UsAqiCalculator.categoryForAqi(UsAqiCalculator.pm25ToUsAqi(7.0)))
         assertEquals(UsAqiCategory.UNHEALTHY_SENSITIVE, UsAqiCalculator.categoryForAqi(UsAqiCalculator.pm25ToUsAqi(40.0)))
         assertEquals(UsAqiCategory.UNHEALTHY, UsAqiCalculator.categoryForAqi(UsAqiCalculator.pm25ToUsAqi(80.0)))
+    }
+
+    @Test
+    fun parkBusynessEstimatorProducesValidRangesAndGeorgianText() {
+        val spot = GeorgianWalkingSpots.parksAndZones.first()
+        val busyClear = LiveCrowdRadar.estimateParkBusyness(spot, weather = null, aqiScore = 85, liveUsers = 2)
+        assertTrue(busyClear.percent in 8..96)
+        assertTrue(busyClear.shortBadgeKa.isNotBlank())
+        assertTrue(busyClear.detailKa.isNotBlank())
+        assertTrue(busyClear.peakHoursKa.isNotBlank())
+
+        val rainy = WeatherSnapshot(
+            temperatureC = 10.0,
+            feelsLikeC = 9.0,
+            humidityPct = 90,
+            windKmh = 12.0,
+            weatherCode = 63,
+            conditionKa = "წვიმა",
+            tempDeltaNext3h = 0.0,
+            tempDeltaPast3h = 0.0,
+            rainNext3hMm = 5.0,
+            observedAtKa = ""
+        )
+        val busyRainy = LiveCrowdRadar.estimateParkBusyness(spot, weather = rainy, aqiScore = 85, liveUsers = 0)
+        assertTrue(busyRainy.percent <= busyClear.percent)
+    }
+
+    @Test
+    fun busStopServiceParsesRoutesAndSortsNumerically() {
+        val sampleJson = """
+            {
+              "elements": [
+                {
+                  "type": "node",
+                  "id": 12345,
+                  "lat": 41.7231,
+                  "lon": 44.7189,
+                  "tags": {
+                    "highway": "bus_stop",
+                    "name:ka": "ელიზბარ მინდელის ქუჩა",
+                    "ref": "1946",
+                    "shelter": "yes",
+                    "route_ref": "304;383"
+                  }
+                },
+                {
+                  "type": "relation",
+                  "id": 9001,
+                  "tags": {
+                    "type": "route",
+                    "route": "share_taxi",
+                    "ref": "402",
+                    "from": "საბურთალო",
+                    "to": "დიდუბე"
+                  }
+                },
+                {
+                  "type": "relation",
+                  "id": 9002,
+                  "tags": {
+                    "type": "route",
+                    "route": "bus",
+                    "ref": "304",
+                    "from": "მინდელის ქ.",
+                    "to": "ბარათაშვილის ქ.",
+                    "interval": "12 წთ"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val stop = BusStopService.parseOverpassDetailsJson(sampleJson, 41.7230, 44.7188)
+        assertTrue(stop != null)
+        assertEquals("ელიზბარ მინდელის ქუჩა", stop?.nameKa)
+        assertEquals("1946", stop?.stopCode)
+        assertTrue(stop?.hasShelter == true)
+        assertEquals(listOf("304", "383", "402"), stop?.routes?.map { it.ref })
+        assertFalse(stop?.routes?.get(0)?.isMinibus ?: true)
+        assertTrue(stop?.routes?.get(2)?.isMinibus ?: false)
+        assertEquals("12 წთ", stop?.routes?.get(0)?.intervalKa)
     }
 }

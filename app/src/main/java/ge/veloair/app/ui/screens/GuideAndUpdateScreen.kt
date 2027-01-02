@@ -87,6 +87,8 @@ fun GuideAndUpdateScreen(
     updateState: UpdateUiState,
     alertSettings: AlertSettings,
     selectedCity: String,
+    isDarkTheme: Boolean,
+    onSetDarkTheme: (Boolean) -> Unit,
     onUpdateAlertSettings: (AlertSettings) -> Unit,
     onPreviewSound: (AlertSoundPreset) -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -141,6 +143,76 @@ fun GuideAndUpdateScreen(
         }
 
         if (activeSection == GuideSection.SETTINGS) {
+        // App Theme Switcher Card (Light / Dark)
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+                border = BorderStroke(1.dp, VeloColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "🎨 აპლიკაციის თემა",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = VeloColors.TextPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val lightSelected = !isDarkTheme
+                        Surface(
+                            onClick = { onSetDarkTheme(false) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (lightSelected) VeloColors.AccentTeal.copy(alpha = 0.16f) else VeloColors.SurfaceElevated,
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (lightSelected) VeloColors.AccentTeal else VeloColors.Border
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "☀️ თეთრი (დღე)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (lightSelected) VeloColors.AccentTeal else VeloColors.TextSecondary
+                                )
+                            }
+                        }
+                        val darkSelected = isDarkTheme
+                        Surface(
+                            onClick = { onSetDarkTheme(true) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (darkSelected) VeloColors.AccentTeal.copy(alpha = 0.18f) else VeloColors.SurfaceElevated,
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (darkSelected) VeloColors.AccentTeal else VeloColors.Border
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "🌙 შავი (ღამე)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (darkSelected) VeloColors.AccentTeal else VeloColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Auto-Update Card
         item {
             Card(

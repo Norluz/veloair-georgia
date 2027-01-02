@@ -34,6 +34,14 @@ data class LiveCrowdSummary(
     val isLiveConnected: Boolean
 )
 
+data class ParkBusyness(
+    val percent: Int,
+    val level: CrowdLevel,
+    val shortBadgeKa: String,
+    val detailKa: String,
+    val peakHoursKa: String
+)
+
 object LiveCrowdRadar {
 
     private const val PREFS_NAME = "ihaeri_crowd_v2"
@@ -174,6 +182,90 @@ object LiveCrowdRadar {
             score >= 2 -> CrowdLevel.MODERATE
             else -> CrowdLevel.QUIET
         }
+    }
+
+    fun estimateParkBusyness(
+        spot: WalkingSpot,
+        weather: WeatherSnapshot?,
+        aqiScore: Int?,
+        liveUsers: Int = 0
+    ): ParkBusyness {
+        val now = nowGeorgia()
+        val hour = now.hour
+        val isWeekend = now.dayOfWeek == DayOfWeek.SATURDAY || now.dayOfWeek == DayOfWeek.SUNDAY
+
+        val basePopularity = when {
+            spot.id.contains("lisi") || spot.id.contains("vake") || spot.id.contains("turtle") -> 10
+            spot.id.contains("batumi") || spot.id.contains("mziuri") || spot.id.contains("rike") || spot.id.contains("mtatsminda") -> 8
+            spot.elevationM >= 800 -> -8
+            else -> 0
+        }
+
+        val timeBase = when (hour) {
+            in 0..6 -> 12
+            in 7..10 -> 36
+            in 11..15 -> 49
+            in 16..20 -> 72
+            else -> 31
+        }
+
+        var pct = timeBase + basePopularity
+        if (isWeekend && hour in 11..20) pct += 14
+
+        val rainNow = (weather?.rainNext3hMm ?: 0.0) >= 1.5
+        val tempC = weather?.temperatureC
+        val wind = weather?.windKmh ?: 0.0
+        val weatherNote = when {
+            rainNow -> {
+                pct -= 32
+                "წვიმის გამო ნაკლები ხალხია"
+            }
+            tempC != null && tempC < 4.0 -> {
+                pct -= 14
+                "სიცივის გამო მშვიდი გარემოა"
+            }
+            wind >= 28.0 -> {
+                pct -= 10
+                "ქარის გამო დაბალი აქტივობაა"
+            }
+            tempC != null && tempC in 14.0..26.0 -> {
+                pct += 8
+                "სასიამოვნო ამინდი იზიდავს სტუმრებს"
+            }
+            else -> "სტაბილური ამინდი"
+        }
+
+        if (aqiScore != null && aqiScore < 45) pct -= 12
+        if (liveUsers > 0) pct += (liveUsers * 3).coerceAtMost(15)
+
+        val clamped = pct.coerceIn(8, 96)
+        val level = when {
+            clamped >= 68 -> CrowdLevel.BUSY
+            clamped >= 38 -> CrowdLevel.MODERATE
+            else -> CrowdLevel.QUIET
+        }
+        val shortLabel = when (level) {
+            CrowdLevel.QUIET -> "მშვიდი"
+            CrowdLevel.MODERATE -> "ზომიერი"
+            CrowdLevel.BUSY -> "დატვირთული"
+        }
+        val timeNote = when {
+            isWeekend && hour in 11..20 -> "შაბათ-კვირის აქტივობა"
+            hour in 16..20 -> "საღამოს პიკი"
+            hour in 7..10 -> "დილის ვარჯიშის საათი"
+            hour in 11..15 -> "დღის საათები"
+            else -> "მშვიდი საათები"
+        }
+        val detail = "$timeNote • $weatherNote"
+        val peakHours = if (isWeekend) "პიკი: 13:00–19:30" else "პიკი: 17:00–20:00"
+
+        return ParkBusyness(
+            percent = clamped,
+            level = level,
+            shortBadgeKa = "${level.emoji} $clamped% • $shortLabel",
+            detailKa = detail,
+            peakHoursKa = peakHours
+        )
     }
 }
 

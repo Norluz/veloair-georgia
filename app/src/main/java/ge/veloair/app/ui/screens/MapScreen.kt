@@ -3,10 +3,7 @@ package ge.veloair.app.ui.screens
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.drawable.BitmapDrawable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import android.graphics.RectF
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,12 +26,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsBike
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
@@ -53,6 +53,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -63,16 +64,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -83,69 +85,117 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import ge.veloair.app.alerts.AlertSoundManager
 import ge.veloair.app.data.AirInterpolator
 import ge.veloair.app.data.AqiLevel
+import ge.veloair.app.data.BusStopInfo
+import ge.veloair.app.data.BusStopService
 import ge.veloair.app.data.ComputedRoute
 import ge.veloair.app.data.DeviceLocationHelper
 import ge.veloair.app.data.GeoPlaceResult
 import ge.veloair.app.data.GeorgianCyclingClimbs
 import ge.veloair.app.data.GeorgianWalkingSpots
+import ge.veloair.app.data.LiveCrowdRadar
 import ge.veloair.app.data.NavTravelMode
+import ge.veloair.app.data.ParkBusyness
 import ge.veloair.app.data.PlaceGeocoder
 import ge.veloair.app.data.PointAirEstimate
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.RouteNavigator
 import ge.veloair.app.data.StationData
 import ge.veloair.app.data.UserContextMode
+import ge.veloair.app.data.WeatherSnapshot
 import ge.veloair.app.data.formatGeorgiaTime
 import ge.veloair.app.ui.AirUiState
 import ge.veloair.app.ui.theme.VeloColors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.osmdroid.config.Configuration
-import org.osmdroid.events.MapEventsReceiver
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.util.MapTileIndex
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.MapEventsOverlay
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.BackgroundLayer
+import org.maplibre.android.style.layers.FillExtrusionLayer
+import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.RasterLayer
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.RasterSource
+import org.maplibre.android.style.sources.TileSet
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
 import kotlin.math.roundToInt
 
-private enum class GoogleMapLayer(
-    val labelKa: String,
-    val lyrs: String,
-    val maxZoom: Int,
-    val tilePx: Int,
-    val scaleParam: Int
-) {
-    CLEAN_MAP("სუფთა რუკა", "m", 20, 512, 2),
-    SATELLITE("სატელიტი", "y", 20, 512, 2)
-}
+private const val SAT_SOURCE_ID = "ihaeri-sat-src"
+private const val SAT_LAYER_ID = "ihaeri-sat-layer"
 
-private fun createGoogleTileSource(layer: GoogleMapLayer): OnlineTileSourceBase {
-    return object : OnlineTileSourceBase(
-        "GoogleHiDPI_${layer.name}_KA",
-        0,
-        layer.maxZoom,
-        layer.tilePx,
-        ".png",
-        arrayOf(
-            "https://mt0.google.com/vt/",
-            "https://mt1.google.com/vt/",
-            "https://mt2.google.com/vt/",
-            "https://mt3.google.com/vt/"
-        )
-    ) {
-        override fun getTileURLString(pMapTileIndex: Long): String {
-            val z = MapTileIndex.getZoom(pMapTileIndex).coerceAtMost(layer.maxZoom)
-            val x = MapTileIndex.getX(pMapTileIndex)
-            val y = MapTileIndex.getY(pMapTileIndex)
-            return "${baseUrl}lyrs=${layer.lyrs}&hl=ka&scale=${layer.scaleParam}&x=$x&y=$y&z=$z"
-        }
-    }
+private const val ROUTE_SOURCE_ID = "ihaeri-route-src"
+private const val ROUTE_CASING_LAYER_ID = "ihaeri-route-casing"
+private const val ROUTE_CORE_LAYER_ID = "ihaeri-route-core"
+
+private const val CLIMBS_SOURCE_ID = "ihaeri-climbs-src"
+private const val CLIMBS_LAYER_ID = "ihaeri-climbs-layer"
+
+private const val PARKS_SOURCE_ID = "ihaeri-parks-src"
+private const val PARKS_LAYER_ID = "ihaeri-parks-layer"
+
+private const val BUS_STOPS_SOURCE_ID = "ihaeri-bus-src"
+private const val BUS_STOPS_LAYER_ID = "ihaeri-bus-layer"
+
+private const val STATIONS_SOURCE_ID = "ihaeri-stations-src"
+private const val STATIONS_LAYER_ID = "ihaeri-stations-layer"
+
+private const val CUSTOM_SOURCE_ID = "ihaeri-custom-src"
+private const val CUSTOM_LAYER_ID = "ihaeri-custom-layer"
+
+private const val DEST_SOURCE_ID = "ihaeri-dest-src"
+private const val DEST_LAYER_ID = "ihaeri-dest-layer"
+
+private const val USER_SOURCE_ID = "ihaeri-user-src"
+private const val USER_LAYER_ID = "ihaeri-user-layer"
+
+private const val DEST_ICON_ID = "ihaeri-dest-flag"
+private const val BUS_ICON_ID = "ihaeri-bus-pin"
+
+private enum class IhaeriMapStyle(
+    val labelKa: String,
+    val lightUrl: String,
+    val darkUrl: String,
+    val isSatelliteHybrid: Boolean
+) {
+    VECTOR(
+        "ვექტორული",
+        "https://tiles.openfreemap.org/styles/liberty",
+        "https://tiles.openfreemap.org/styles/dark",
+        false
+    ),
+    SAT_VECTOR_HYBRID(
+        "სატელიტი + ვექტორი",
+        "https://tiles.openfreemap.org/styles/liberty",
+        "https://tiles.openfreemap.org/styles/liberty",
+        true
+    ),
+    CLEAN(
+        "სუფთა",
+        "https://tiles.openfreemap.org/styles/bright",
+        "https://tiles.openfreemap.org/styles/dark",
+        false
+    );
+
+    fun urlFor(isDark: Boolean): String = if (isDark) darkUrl else lightUrl
 }
 
 private fun formatDistKa(meters: Double): String {
@@ -154,6 +204,431 @@ private fun formatDistKa(meters: Double): String {
     } else {
         "${meters.roundToInt().coerceAtLeast(10)} მ"
     }
+}
+
+private fun loadIhaeriMapStyle(
+    map: MapLibreMap,
+    styleMode: IhaeriMapStyle,
+    isDark: Boolean,
+    onReady: (Style) -> Unit
+) {
+    map.setStyle(Style.Builder().fromUri(styleMode.urlFor(isDark))) { style ->
+        if (styleMode.isSatelliteHybrid) {
+            // Pair high-res satellite raster underneath crisp vector roads & white-haloed street labels
+            style.layers.forEach { layer ->
+                when (layer) {
+                    is BackgroundLayer,
+                    is FillLayer,
+                    is FillExtrusionLayer -> {
+                        layer.setProperties(PropertyFactory.visibility(Property.NONE))
+                    }
+                    is LineLayer -> {
+                        layer.setProperties(PropertyFactory.lineOpacity(0.75f))
+                    }
+                    is SymbolLayer -> {
+                        layer.setProperties(
+                            PropertyFactory.textColor(android.graphics.Color.WHITE),
+                            PropertyFactory.textHaloColor(android.graphics.Color.parseColor("#E60F172A")),
+                            PropertyFactory.textHaloWidth(2.0f)
+                        )
+                    }
+                }
+            }
+
+            if (style.getSource(SAT_SOURCE_ID) == null) {
+                val satTileSet = TileSet(
+                    "2.2.0",
+                    "https://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
+                    "https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
+                    "https://mt2.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
+                    "https://mt3.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"
+                ).apply {
+                    minZoom = 0f
+                    maxZoom = 20f
+                }
+                style.addSource(RasterSource(SAT_SOURCE_ID, satTileSet, 256))
+            }
+            if (style.getLayer(SAT_LAYER_ID) == null) {
+                style.addLayerAt(RasterLayer(SAT_LAYER_ID, SAT_SOURCE_ID), 0)
+            }
+        }
+
+        ensureOverlaySourcesAndLayers(style)
+        onReady(style)
+    }
+}
+
+private fun ensureOverlaySourcesAndLayers(style: Style) {
+    // Route casing + core lines
+    if (style.getSource(ROUTE_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(ROUTE_SOURCE_ID))
+    }
+    if (style.getLayer(ROUTE_CASING_LAYER_ID) == null) {
+        style.addLayer(
+            LineLayer(ROUTE_CASING_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
+                PropertyFactory.lineColor(android.graphics.Color.WHITE),
+                PropertyFactory.lineWidth(11f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+    }
+    if (style.getLayer(ROUTE_CORE_LAYER_ID) == null) {
+        style.addLayer(
+            LineLayer(ROUTE_CORE_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
+                PropertyFactory.lineColor(android.graphics.Color.parseColor("#0D9488")),
+                PropertyFactory.lineWidth(6.5f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+    }
+
+    // Optional Cycling Climbs overlay
+    if (style.getSource(CLIMBS_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(CLIMBS_SOURCE_ID))
+    }
+    if (style.getLayer(CLIMBS_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(CLIMBS_LAYER_ID, CLIMBS_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
+    // Green Walking Parks overlay with zoom-aware busyness pills
+    if (style.getSource(PARKS_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(PARKS_SOURCE_ID))
+    }
+    if (style.getLayer(PARKS_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(PARKS_LAYER_ID, PARKS_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
+    // Live Bus Stops overlay (loaded when zoomed in)
+    if (style.getSource(BUS_STOPS_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(BUS_STOPS_SOURCE_ID))
+    }
+    if (style.getLayer(BUS_STOPS_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(BUS_STOPS_LAYER_ID, BUS_STOPS_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
+    // Official monitoring stations
+    if (style.getSource(STATIONS_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(STATIONS_SOURCE_ID))
+    }
+    if (style.getLayer(STATIONS_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(STATIONS_LAYER_ID, STATIONS_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
+    // Custom tapped / searched pin
+    if (style.getSource(CUSTOM_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(CUSTOM_SOURCE_ID))
+    }
+    if (style.getLayer(CUSTOM_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(CUSTOM_LAYER_ID, CUSTOM_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
+    // Destination flag pin
+    if (style.getSource(DEST_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(DEST_SOURCE_ID))
+    }
+    if (style.getLayer(DEST_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(DEST_LAYER_ID, DEST_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
+    // Live user GPS marker matching selected context mode emoji
+    if (style.getSource(USER_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(USER_SOURCE_ID))
+    }
+    if (style.getLayer(USER_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(USER_LAYER_ID, USER_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+}
+
+private fun syncMapOverlays(
+    context: android.content.Context,
+    style: Style,
+    stations: List<StationData>,
+    filterPollutant: PollutantType?,
+    showClimbsOverlay: Boolean,
+    showParksOverlay: Boolean,
+    showBusStopsOverlay: Boolean,
+    nearbyBusStops: List<BusStopInfo>,
+    currentZoom: Double,
+    weather: WeatherSnapshot?,
+    liveUsers: Int,
+    tappedPointEstimate: PointAirEstimate?,
+    effectiveGps: Pair<Double, Double>?,
+    userContextMode: UserContextMode,
+    activeRoute: ComputedRoute?,
+    isNavigating: Boolean
+) {
+    if (!style.isFullyLoaded) return
+    ensureOverlaySourcesAndLayers(style)
+
+    // 1. Route Line + Destination Pin
+    val routeFeatures = mutableListOf<Feature>()
+    val destFeatures = mutableListOf<Feature>()
+    if (activeRoute != null && activeRoute.points.size >= 2) {
+        val linePoints = activeRoute.points.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
+        routeFeatures.add(Feature.fromGeometry(LineString.fromLngLats(linePoints)))
+
+        if (style.getImage(DEST_ICON_ID) == null) {
+            style.addImage(
+                DEST_ICON_ID,
+                createAqiMarkerBitmap(
+                    context = context,
+                    fillColor = android.graphics.Color.parseColor("#0F172A"),
+                    textColor = android.graphics.Color.WHITE,
+                    label = "🏁",
+                    isCustomPin = true
+                )
+            )
+        }
+        destFeatures.add(
+            Feature.fromGeometry(Point.fromLngLat(activeRoute.toLon, activeRoute.toLat)).apply {
+                addStringProperty("iconId", DEST_ICON_ID)
+            }
+        )
+    }
+    style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(routeFeatures))
+    style.getSourceAs<GeoJsonSource>(DEST_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(destFeatures))
+
+    // 2. Optional Cycling Climbs
+    val climbFeatures = mutableListOf<Feature>()
+    if (showClimbsOverlay && !isNavigating) {
+        GeorgianCyclingClimbs.all.forEach { climb ->
+            val iconId = "climb_${climb.id}"
+            if (style.getImage(iconId) == null) {
+                style.addImage(
+                    iconId,
+                    createBadgeMarkerBitmap(
+                        context = context,
+                        fillColor = android.graphics.Color.parseColor("#0F172A"),
+                        borderColor = android.graphics.Color.parseColor("#F59E0B"),
+                        textColor = android.graphics.Color.parseColor("#FDE68A"),
+                        label = "${climb.avgGradientPct}%"
+                    )
+                )
+            }
+            climbFeatures.add(
+                Feature.fromGeometry(Point.fromLngLat(climb.lon, climb.lat)).apply {
+                    addStringProperty("kind", "climb")
+                    addStringProperty("id", climb.id)
+                    addStringProperty("iconId", iconId)
+                }
+            )
+        }
+    }
+    style.getSourceAs<GeoJsonSource>(CLIMBS_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(climbFeatures))
+
+    // 3. Green Walking Parks — show detailed crowd/busyness pill when zoomed in
+    val parkFeatures = mutableListOf<Feature>()
+    if (showParksOverlay && !isNavigating) {
+        val zoomedIn = currentZoom >= 13.5
+        GeorgianWalkingSpots.parksAndZones.forEach { park ->
+            val estScore = AirInterpolator.estimateForPoint(
+                lat = park.lat,
+                lon = park.lon,
+                labelKa = park.nameKa,
+                stations = stations,
+                targetElevationM = park.elevationM
+            )?.cycling?.score
+            val busy = LiveCrowdRadar.estimateParkBusyness(
+                spot = park,
+                weather = weather,
+                aqiScore = estScore,
+                liveUsers = liveUsers
+            )
+            val shortWord = busy.level.labelKa.substringBefore(" ")
+            val badgeLabel = if (zoomedIn) {
+                "🌳 ${busy.level.emoji} ${busy.percent}% $shortWord"
+            } else {
+                "🌳 ${busy.percent}%"
+            }
+            val borderArgb = busy.level.colorHex.toInt()
+            val iconId = "park_${park.id}_${if (zoomedIn) "z" else "c"}_${busy.percent}_${busy.level.name}"
+            if (style.getImage(iconId) == null) {
+                style.addImage(
+                    iconId,
+                    createBadgeMarkerBitmap(
+                        context = context,
+                        fillColor = android.graphics.Color.parseColor("#064E3B"),
+                        borderColor = borderArgb,
+                        textColor = android.graphics.Color.WHITE,
+                        label = badgeLabel
+                    )
+                )
+            }
+            parkFeatures.add(
+                Feature.fromGeometry(Point.fromLngLat(park.lon, park.lat)).apply {
+                    addStringProperty("kind", "park")
+                    addStringProperty("id", park.id)
+                    addStringProperty("iconId", iconId)
+                }
+            )
+        }
+    }
+    style.getSourceAs<GeoJsonSource>(PARKS_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(parkFeatures))
+
+    // 4. Live Bus Stops overlay (shown when zoomed in >= 14.0)
+    val busFeatures = mutableListOf<Feature>()
+    if (showBusStopsOverlay && !isNavigating && currentZoom >= 14.0 && nearbyBusStops.isNotEmpty()) {
+        if (style.getImage(BUS_ICON_ID) == null) {
+            style.addImage(
+                BUS_ICON_ID,
+                createAqiMarkerBitmap(
+                    context = context,
+                    fillColor = android.graphics.Color.parseColor("#0284C7"),
+                    textColor = android.graphics.Color.WHITE,
+                    label = "🚌",
+                    isCustomPin = false,
+                    sizeDp = 30
+                )
+            )
+        }
+        nearbyBusStops.forEach { stop ->
+            busFeatures.add(
+                Feature.fromGeometry(Point.fromLngLat(stop.lon, stop.lat)).apply {
+                    addStringProperty("kind", "bus_stop")
+                    addStringProperty("osmId", stop.osmId.toString())
+                    addStringProperty("iconId", BUS_ICON_ID)
+                }
+            )
+        }
+    }
+    style.getSourceAs<GeoJsonSource>(BUS_STOPS_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(busFeatures))
+
+    // 5. Official monitoring station markers
+    val stationFeatures = mutableListOf<Feature>()
+    if (!isNavigating) {
+        stations.forEach { st ->
+            val level = if (filterPollutant == null) {
+                st.overallLevel
+            } else {
+                st.pollutants[filterPollutant]?.level ?: AqiLevel.NO_DATA
+            }
+            val fillColor = level.color.toArgb()
+            val label = if (st.cycling.score > 0) "${st.cycling.score}" else "?"
+            val iconId = "st_${fillColor}_$label"
+            if (style.getImage(iconId) == null) {
+                style.addImage(
+                    iconId,
+                    createAqiMarkerBitmap(
+                        context = context,
+                        fillColor = fillColor,
+                        textColor = android.graphics.Color.WHITE,
+                        label = label,
+                        isCustomPin = false
+                    )
+                )
+            }
+            stationFeatures.add(
+                Feature.fromGeometry(Point.fromLngLat(st.lon, st.lat)).apply {
+                    addStringProperty("kind", "station")
+                    addStringProperty("code", st.code)
+                    addStringProperty("iconId", iconId)
+                }
+            )
+        }
+    }
+    style.getSourceAs<GeoJsonSource>(STATIONS_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(stationFeatures))
+
+    // 6. Custom tapped / searched building pin
+    val customFeatures = mutableListOf<Feature>()
+    if (tappedPointEstimate != null && !isNavigating) {
+        val fillColor = tappedPointEstimate.overallLevel.color.toArgb()
+        val label = "~${tappedPointEstimate.cycling.score}"
+        val iconId = "cp_${fillColor}_$label"
+        if (style.getImage(iconId) == null) {
+            style.addImage(
+                iconId,
+                createAqiMarkerBitmap(
+                    context = context,
+                    fillColor = fillColor,
+                    textColor = android.graphics.Color.WHITE,
+                    label = label,
+                    isCustomPin = true
+                )
+            )
+        }
+        customFeatures.add(
+            Feature.fromGeometry(Point.fromLngLat(tappedPointEstimate.lon, tappedPointEstimate.lat)).apply {
+                addStringProperty("iconId", iconId)
+            }
+        )
+    }
+    style.getSourceAs<GeoJsonSource>(CUSTOM_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(customFeatures))
+
+    // 7. Live user GPS marker — matches selected startup mode (🏠, 🚴, 🚶, 🚗, 🏃)
+    val userFeatures = mutableListOf<Feature>()
+    if (effectiveGps != null) {
+        val iconId = "usr_${userContextMode.name}"
+        if (style.getImage(iconId) == null) {
+            style.addImage(
+                iconId,
+                createAqiMarkerBitmap(
+                    context = context,
+                    fillColor = android.graphics.Color.parseColor("#0D9488"),
+                    textColor = android.graphics.Color.WHITE,
+                    label = userContextMode.emoji,
+                    isCustomPin = true
+                )
+            )
+        }
+        userFeatures.add(
+            Feature.fromGeometry(Point.fromLngLat(effectiveGps.second, effectiveGps.first)).apply {
+                addStringProperty("iconId", iconId)
+            }
+        )
+    }
+    style.getSourceAs<GeoJsonSource>(USER_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(userFeatures))
 }
 
 @Composable
@@ -170,16 +645,27 @@ fun MapScreen(
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current.density
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isDark = VeloColors.isDark
 
-    var activeLayer by remember { mutableStateOf(GoogleMapLayer.CLEAN_MAP) }
+    var activeStyle by remember { mutableStateOf(IhaeriMapStyle.VECTOR) }
     var showClimbsOverlay by remember { mutableStateOf(false) }
-    var showParksOverlay by remember { mutableStateOf(false) }
-    var is3DMode by remember { mutableStateOf(true) }
+    var showParksOverlay by remember { mutableStateOf(true) }
+    var showBusStopsOverlay by remember { mutableStateOf(true) }
+    var currentZoom by remember { mutableDoubleStateOf(13.5) }
 
     var focusedStation by remember { mutableStateOf<StationData?>(null) }
     var tappedPointEstimate by remember { mutableStateOf<PointAirEstimate?>(state.mapFocusTarget) }
+    var focusedParkBusyness by remember { mutableStateOf<ParkBusyness?>(null) }
+
+    var nearbyBusStops by remember { mutableStateOf<List<BusStopInfo>>(emptyList()) }
+    var focusedBusStop by remember { mutableStateOf<BusStopInfo?>(null) }
+    var isLoadingBusStop by remember { mutableStateOf(false) }
+    var busFetchJob by remember { mutableStateOf<Job?>(null) }
+
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
-    var lastOverlayKey by remember { mutableStateOf<String?>(null) }
+    var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
+    var styleVersion by remember { mutableIntStateOf(0) }
 
     // Travel mode mirrors user's selected startup context by default
     var navMode by remember(state.userContextMode) {
@@ -198,34 +684,78 @@ fun MapScreen(
     var isNavigating by remember { mutableStateOf(false) }
     var currentStepIndex by remember { mutableIntStateOf(0) }
     var liveNavLatLon by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    var remainingKm by remember { mutableStateOf(0.0) }
+    var remainingKm by remember { mutableDoubleStateOf(0.0) }
     var remainingMin by remember { mutableIntStateOf(0) }
-    var distToNextStepM by remember { mutableStateOf(0.0) }
+    var distToNextStepM by remember { mutableDoubleStateOf(0.0) }
     var arrived by remember { mutableStateOf(false) }
 
-    val mapTilt by animateFloatAsState(
-        targetValue = if (is3DMode) 22f else 0f,
-        animationSpec = tween(420, easing = FastOutSlowInEasing),
-        label = "map_tilt_3d"
-    )
-    val mapScale by animateFloatAsState(
-        targetValue = if (is3DMode) 1.09f else 1f,
-        animationSpec = tween(420, easing = FastOutSlowInEasing),
-        label = "map_scale_3d"
-    )
+    val liveUsersCount = (state.crowdSummary?.activeWalkers ?: 0) + (state.crowdSummary?.activeCyclists ?: 0)
+
+    // Keep latest state available inside MapLibre listeners registered once
+    val latestStations by rememberUpdatedState(state.stations)
+    val latestIsNavigating by rememberUpdatedState(isNavigating)
+    val latestWeather by rememberUpdatedState(state.weather)
+    val latestLiveUsers by rememberUpdatedState(liveUsersCount)
+    val latestShowBusStops by rememberUpdatedState(showBusStopsOverlay)
+    val latestNearbyBusStops by rememberUpdatedState(nearbyBusStops)
+
+    fun animateCameraTo(
+        lat: Double,
+        lon: Double,
+        zoom: Double? = null,
+        bearing: Double? = null,
+        durationMs: Int = 550
+    ) {
+        val map = mapLibreRef ?: return
+        val current = map.cameraPosition
+        val pos = CameraPosition.Builder()
+            .target(LatLng(lat, lon))
+            .zoom(zoom ?: current.zoom)
+            .tilt(0.0)
+            .bearing(bearing ?: current.bearing)
+            .build()
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), durationMs)
+    }
+
+    fun selectAndLoadBusStop(stop: BusStopInfo) {
+        focusedStation = null
+        tappedPointEstimate = null
+        focusedParkBusyness = null
+        onClearMapTarget()
+        focusedBusStop = stop
+        isLoadingBusStop = true
+        animateCameraTo(stop.lat, stop.lon)
+        scope.launch {
+            val detailed = BusStopService.fetchBusStopDetails(
+                lat = stop.lat,
+                lon = stop.lon,
+                stopOsmId = stop.osmId
+            )
+            if (focusedBusStop?.osmId == stop.osmId) {
+                focusedBusStop = detailed ?: stop
+                isLoadingBusStop = false
+            }
+        }
+    }
 
     fun stopInAppNavigation() {
         isNavigating = false
         arrived = false
         currentStepIndex = 0
-        mapViewRef?.mapOrientation = 0f
         mapViewRef?.keepScreenOn = false
+        val current = mapLibreRef?.cameraPosition ?: return
+        animateCameraTo(
+            lat = current.target?.latitude ?: 41.7151,
+            lon = current.target?.longitude ?: 44.7871,
+            bearing = 0.0,
+            durationMs = 500
+        )
     }
 
     fun startInAppNavigation(route: ComputedRoute) {
         isNavigating = true
-        is3DMode = true
         arrived = false
+        focusedBusStop = null
         currentStepIndex = 0
         remainingKm = route.distanceKm
         remainingMin = route.durationMin
@@ -233,8 +763,16 @@ fun MapScreen(
         val start = state.userLatLon ?: (route.fromLat to route.fromLon)
         liveNavLatLon = start
         mapViewRef?.keepScreenOn = true
-        mapViewRef?.controller?.animateTo(GeoPoint(start.first, start.second))
-        mapViewRef?.controller?.setZoom(17.5)
+        val initialBearing = route.steps.getOrNull(1)?.let { next ->
+            RouteNavigator.bearingDegrees(start.first, start.second, next.lat, next.lon).toDouble()
+        } ?: 0.0
+        animateCameraTo(
+            lat = start.first,
+            lon = start.second,
+            zoom = 17.5,
+            bearing = initialBearing,
+            durationMs = 700
+        )
     }
 
     fun buildRouteTo(destLat: Double, destLon: Double, destName: String, mode: NavTravelMode = navMode) {
@@ -252,16 +790,71 @@ fun MapScreen(
                 stations = state.stations
             )
             activeRoute = route
+            focusedBusStop = null
             isNavigating = false
             arrived = false
             currentStepIndex = 0
             isRouting = false
             if (route != null) {
                 val mid = route.points[route.points.size / 2]
-                mapViewRef?.mapOrientation = 0f
-                mapViewRef?.controller?.animateTo(GeoPoint(mid.first, mid.second))
-                mapViewRef?.controller?.setZoom(13.8)
+                animateCameraTo(
+                    lat = mid.first,
+                    lon = mid.second,
+                    zoom = 13.8,
+                    bearing = 0.0,
+                    durationMs = 600
+                )
             }
+        }
+    }
+
+    // Reload vector / hybrid / dark style when user switches map style OR toggles dark/light theme
+    LaunchedEffect(activeStyle, isDark, mapLibreRef) {
+        val map = mapLibreRef ?: return@LaunchedEffect
+        loadIhaeriMapStyle(map, activeStyle, isDark) {
+            styleVersion++
+        }
+    }
+
+    // Keep all GeoJSON layers & icons synchronized with live app state and zoom level
+    val effectiveGps = if (isNavigating) (liveNavLatLon ?: state.userLatLon) else state.userLatLon
+    LaunchedEffect(
+        styleVersion,
+        state.stations,
+        state.mapFilterPollutant,
+        showClimbsOverlay,
+        showParksOverlay,
+        showBusStopsOverlay,
+        nearbyBusStops,
+        currentZoom,
+        state.weather,
+        liveUsersCount,
+        tappedPointEstimate,
+        effectiveGps,
+        state.userContextMode,
+        activeRoute,
+        isNavigating
+    ) {
+        val map = mapLibreRef ?: return@LaunchedEffect
+        map.getStyle { style ->
+            syncMapOverlays(
+                context = context,
+                style = style,
+                stations = state.stations,
+                filterPollutant = state.mapFilterPollutant,
+                showClimbsOverlay = showClimbsOverlay,
+                showParksOverlay = showParksOverlay,
+                showBusStopsOverlay = showBusStopsOverlay,
+                nearbyBusStops = nearbyBusStops,
+                currentZoom = currentZoom,
+                weather = state.weather,
+                liveUsers = liveUsersCount,
+                tappedPointEstimate = tappedPointEstimate,
+                effectiveGps = effectiveGps,
+                userContextMode = state.userContextMode,
+                activeRoute = activeRoute,
+                isNavigating = isNavigating
+            )
         }
     }
 
@@ -286,6 +879,7 @@ fun MapScreen(
                 NavTravelMode.CAR -> (destDistKm / 32.0 * 60.0).roundToInt().coerceAtLeast(1)
             }
 
+            var targetBearing: Double? = null
             if (destDistKm * 1000.0 <= 40.0 && !arrived) {
                 arrived = true
                 currentStepIndex = (route.steps.size - 1).coerceAtLeast(0)
@@ -298,12 +892,22 @@ fun MapScreen(
                     currentStepIndex++
                     AlertSoundManager.play(context, state.alertSettings.soundPreset)
                 }
-                val bearing = RouteNavigator.bearingDegrees(currentPos.first, currentPos.second, targetStep.lat, targetStep.lon)
-                mapViewRef?.mapOrientation = -bearing
+                targetBearing = RouteNavigator.bearingDegrees(
+                    currentPos.first,
+                    currentPos.second,
+                    targetStep.lat,
+                    targetStep.lon
+                ).toDouble()
             }
 
-            if (freshLoc != null) {
-                mapViewRef?.controller?.animateTo(GeoPoint(currentPos.first, currentPos.second))
+            if (freshLoc != null || targetBearing != null) {
+                animateCameraTo(
+                    lat = currentPos.first,
+                    lon = currentPos.second,
+                    zoom = 17.5,
+                    bearing = targetBearing,
+                    durationMs = 700
+                )
             }
             delay(2500L)
         }
@@ -314,54 +918,56 @@ fun MapScreen(
     var isSearching by remember { mutableStateOf(false) }
     var searchResults by remember { mutableStateOf<List<GeoPlaceResult>>(emptyList()) }
 
-    val tileSources = remember {
-        GoogleMapLayer.entries.associateWith { createGoogleTileSource(it) }
-    }
-
     LaunchedEffect(state.mapFocusTarget) {
         val target = state.mapFocusTarget
         if (target != null) {
             focusedStation = null
+            focusedBusStop = null
+            focusedParkBusyness = null
             tappedPointEstimate = target
-            mapViewRef?.controller?.animateTo(GeoPoint(target.lat, target.lon))
-            mapViewRef?.controller?.setZoom(15.0)
+            animateCameraTo(
+                lat = target.lat,
+                lon = target.lon,
+                zoom = 15.5
+            )
         }
     }
 
     LaunchedEffect(state.selectedCity) {
         if (state.mapFocusTarget == null && !isNavigating) {
             state.selectedStation?.let { st ->
-                mapViewRef?.controller?.animateTo(GeoPoint(st.lat, st.lon))
-                mapViewRef?.controller?.setZoom(13.0)
+                animateCameraTo(
+                    lat = st.lat,
+                    lon = st.lon,
+                    zoom = 13.5
+                )
             }
         }
     }
 
-    DisposableEffect(Unit) {
-        Configuration.getInstance().apply {
-            userAgentValue = "Mozilla/5.0 (Linux; Android 14) ihaeri/3.8"
-            cacheMapTileCount = 48
-            tileDownloadThreads = 4
-            tileFileSystemThreads = 4
-        }
-        onDispose {
-            mapViewRef?.keepScreenOn = false
-        }
-    }
-
-    DisposableEffect(mapViewRef) {
+    // Forward Activity/Fragment lifecycle events to MapLibre MapView safely
+    DisposableEffect(lifecycleOwner, mapViewRef) {
         val mv = mapViewRef
-        mv?.onResume()
+        val observer = LifecycleEventObserver { _, event ->
+            if (mv == null) return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_START -> mv.onStart()
+                Lifecycle.Event.ON_RESUME -> mv.onResume()
+                Lifecycle.Event.ON_PAUSE -> mv.onPause()
+                Lifecycle.Event.ON_STOP -> mv.onStop()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            mv?.keepScreenOn = false
-            mv?.onPause()
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
-    val initialCenter = remember(state.mapFocusTarget, state.selectedStation?.code) {
-        state.mapFocusTarget?.let { GeoPoint(it.lat, it.lon) }
-            ?: state.selectedStation?.let { GeoPoint(it.lat, it.lon) }
-            ?: GeoPoint(41.7151, 44.7871)
+    val initialLatLon = remember(state.mapFocusTarget, state.selectedStation?.code) {
+        state.mapFocusTarget?.let { LatLng(it.lat, it.lon) }
+            ?: state.selectedStation?.let { LatLng(it.lat, it.lon) }
+            ?: LatLng(41.7151, 44.7871)
     }
 
     fun performSearch() {
@@ -378,258 +984,241 @@ fun MapScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFE8EEF5))
+            .background(VeloColors.Background)
     ) {
-        // Crisp HiDPI 3D-tilted MapView container
+        // Native GPU-rendered MapLibre Vector / Satellite+Vector Hybrid MapView
         AndroidView(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    rotationX = mapTilt
-                    scaleX = mapScale
-                    scaleY = mapScale
-                    cameraDistance = 28f * density
-                },
+            modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
+                MapLibre.getInstance(ctx.applicationContext)
                 MapView(ctx).apply {
-                    setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-                    setTileSource(tileSources[activeLayer])
-                    setMultiTouchControls(true)
-                    isTilesScaledToDpi = false
-                    isFlingEnabled = true
-                    minZoomLevel = 6.5
-                    maxZoomLevel = activeLayer.maxZoom.toDouble()
-                    controller.setZoom(if (state.mapFocusTarget != null) 15.0 else 13.0)
-                    controller.setCenter(initialCenter)
+                    onCreate(null)
+                    onStart()
+                    onResume()
                     mapViewRef = this
-                }
-            },
-            update = { mapView ->
-                mapViewRef = mapView
-                val desiredSource = tileSources[activeLayer]
-                if (desiredSource != null && mapView.tileProvider.tileSource.name() != desiredSource.name()) {
-                    mapView.tileProvider.clearTileCache()
-                    mapView.setTileSource(desiredSource)
-                    mapView.maxZoomLevel = activeLayer.maxZoom.toDouble()
-                    if (mapView.zoomLevelDouble > activeLayer.maxZoom.toDouble()) {
-                        mapView.controller.setZoom(activeLayer.maxZoom.toDouble())
-                    }
-                    mapView.invalidate()
-                }
+                    getMapAsync { map ->
+                        mapLibreRef = map
+                        map.uiSettings.apply {
+                            isTiltGesturesEnabled = false
+                            isRotateGesturesEnabled = true
+                            isCompassEnabled = true
+                            isAttributionEnabled = false
+                            isLogoEnabled = false
+                        }
+                        map.setMinZoomPreference(6.0)
+                        map.setMaxZoomPreference(20.0)
+                        val startZoom = if (state.mapFocusTarget != null) 15.5 else 13.5
+                        currentZoom = startZoom
+                        map.cameraPosition = CameraPosition.Builder()
+                            .target(initialLatLon)
+                            .zoom(startZoom)
+                            .tilt(0.0)
+                            .build()
 
-                val effectiveGps = if (isNavigating) (liveNavLatLon ?: state.userLatLon) else state.userLatLon
-                val overlayKey = "${state.stations.size}|${state.mapFilterPollutant?.name}|$showClimbsOverlay|$showParksOverlay|${tappedPointEstimate?.lat}|${tappedPointEstimate?.lon}|${tappedPointEstimate?.labelKa}|$effectiveGps|${state.userContextMode.name}|${activeRoute?.toLat}|${activeRoute?.toLon}|${activeRoute?.mode?.name}|$isNavigating"
-                if (overlayKey == lastOverlayKey) return@AndroidView
-                lastOverlayKey = overlayKey
-
-                mapView.overlays.clear()
-
-                // Draw active route polyline with crisp white casing + rich teal core
-                val route = activeRoute
-                if (route != null && route.points.size >= 2) {
-                    val geoPts = route.points.map { GeoPoint(it.first, it.second) }
-                    val casing = Polyline(mapView).apply {
-                        setPoints(geoPts)
-                        outlinePaint.color = android.graphics.Color.WHITE
-                        outlinePaint.strokeWidth = 15f
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        outlinePaint.strokeJoin = Paint.Join.ROUND
-                    }
-                    val core = Polyline(mapView).apply {
-                        setPoints(geoPts)
-                        outlinePaint.color = android.graphics.Color.parseColor("#0D9488")
-                        outlinePaint.strokeWidth = 10f
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        outlinePaint.strokeJoin = Paint.Join.ROUND
-                    }
-                    mapView.overlays.add(casing)
-                    mapView.overlays.add(core)
-
-                    // Destination flag pin
-                    val destMarker = Marker(mapView).apply {
-                        position = GeoPoint(route.toLat, route.toLon)
-                        title = route.destinationNameKa
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        icon = createAqiMarkerDrawable(
-                            context = context,
-                            fillColor = android.graphics.Color.parseColor("#0F172A"),
-                            textColor = android.graphics.Color.WHITE,
-                            label = "🏁",
-                            isCustomPin = true
-                        )
-                    }
-                    mapView.overlays.add(destMarker)
-                }
-
-                // Tap ANY building, street, or point on the map
-                val tapOverlay = MapEventsOverlay(object : MapEventsReceiver {
-                    override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
-                        if (p == null || isNavigating) return false
-                        searchResults = emptyList()
-                        val est = AirInterpolator.estimateForPoint(
-                            lat = p.latitude,
-                            lon = p.longitude,
-                            labelKa = "მისამართი იტვირთება...",
-                            stations = state.stations
-                        )
-                        if (est != null) {
-                            focusedStation = null
-                            tappedPointEstimate = est
-                            onClearMapTarget()
-                            scope.launch {
-                                val resolvedName = PlaceGeocoder.reverseGeocodeKa(p.latitude, p.longitude)
-                                val current = tappedPointEstimate
-                                if (current != null &&
-                                    current.lat == p.latitude &&
-                                    current.lon == p.longitude
-                                ) {
-                                    tappedPointEstimate = current.copy(
-                                        labelKa = resolvedName ?: "არჩეული წერტილი"
+                        map.addOnCameraIdleListener {
+                            val cam = map.cameraPosition
+                            currentZoom = cam.zoom
+                            val target = cam.target ?: return@addOnCameraIdleListener
+                            if (latestShowBusStops && !latestIsNavigating && cam.zoom >= 14.0) {
+                                busFetchJob?.cancel()
+                                busFetchJob = scope.launch {
+                                    delay(350L)
+                                    val stops = BusStopService.fetchNearbyBusStops(
+                                        lat = target.latitude,
+                                        lon = target.longitude
                                     )
+                                    if (stops.isNotEmpty()) {
+                                        nearbyBusStops = stops
+                                    }
                                 }
                             }
                         }
-                        return true
-                    }
 
-                    override fun longPressHelper(p: GeoPoint?): Boolean = false
-                })
-                mapView.overlays.add(tapOverlay)
-
-                // Optional: Cycling Climbs markers (OFF by default for cleaner map)
-                if (showClimbsOverlay && !isNavigating) {
-                    GeorgianCyclingClimbs.all.forEach { climb ->
-                        val marker = Marker(mapView).apply {
-                            position = GeoPoint(climb.lat, climb.lon)
-                            title = climb.nameKa
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                            icon = createBadgeMarkerDrawable(
-                                context = context,
-                                fillColor = android.graphics.Color.parseColor("#0F172A"),
-                                borderColor = android.graphics.Color.parseColor("#F59E0B"),
-                                textColor = android.graphics.Color.parseColor("#FDE68A"),
-                                label = "${climb.avgGradientPct}%"
+                        map.addOnMapClickListener { latLng ->
+                            if (latestIsNavigating) return@addOnMapClickListener false
+                            val screenPoint = map.projection.toScreenLocation(latLng)
+                            val hitPx = 24f * density
+                            val rect = RectF(
+                                screenPoint.x - hitPx,
+                                screenPoint.y - hitPx,
+                                screenPoint.x + hitPx,
+                                screenPoint.y + hitPx
                             )
-                            setOnMarkerClickListener { _, _ ->
-                                val midElev = (climb.startElevationM + climb.summitElevationM) / 2
+                            val hits = map.queryRenderedFeatures(
+                                rect,
+                                STATIONS_LAYER_ID,
+                                BUS_STOPS_LAYER_ID,
+                                PARKS_LAYER_ID,
+                                CLIMBS_LAYER_ID
+                            )
+                            if (hits.isNotEmpty()) {
+                                val feat = hits.first()
+                                when (feat.getStringProperty("kind")) {
+                                    "station" -> {
+                                        val code = feat.getStringProperty("code")
+                                        val st = latestStations.firstOrNull { it.code == code }
+                                        if (st != null) {
+                                            searchResults = emptyList()
+                                            tappedPointEstimate = null
+                                            focusedParkBusyness = null
+                                            focusedBusStop = null
+                                            onClearMapTarget()
+                                            focusedStation = st
+                                            animateCameraTo(st.lat, st.lon)
+                                            return@addOnMapClickListener true
+                                        }
+                                    }
+                                    "bus_stop" -> {
+                                        val idStr = feat.getStringProperty("osmId")
+                                        val osmId = idStr?.toLongOrNull()
+                                        val stop = latestNearbyBusStops.firstOrNull { it.osmId == osmId }
+                                        if (stop != null) {
+                                            searchResults = emptyList()
+                                            selectAndLoadBusStop(stop)
+                                            return@addOnMapClickListener true
+                                        }
+                                    }
+                                    "park" -> {
+                                        val id = feat.getStringProperty("id")
+                                        val park = GeorgianWalkingSpots.parksAndZones.firstOrNull { it.id == id }
+                                        if (park != null) {
+                                            searchResults = emptyList()
+                                            val est = AirInterpolator.estimateForPoint(
+                                                lat = park.lat,
+                                                lon = park.lon,
+                                                labelKa = park.nameKa,
+                                                stations = latestStations,
+                                                targetElevationM = park.elevationM
+                                            )
+                                            focusedStation = null
+                                            focusedBusStop = null
+                                            focusedParkBusyness = LiveCrowdRadar.estimateParkBusyness(
+                                                spot = park,
+                                                weather = latestWeather,
+                                                aqiScore = est?.cycling?.score,
+                                                liveUsers = latestLiveUsers
+                                            )
+                                            tappedPointEstimate = est
+                                            animateCameraTo(park.lat, park.lon)
+                                            return@addOnMapClickListener true
+                                        }
+                                    }
+                                    "climb" -> {
+                                        val id = feat.getStringProperty("id")
+                                        val climb = GeorgianCyclingClimbs.all.firstOrNull { it.id == id }
+                                        if (climb != null) {
+                                            searchResults = emptyList()
+                                            val midElev = (climb.startElevationM + climb.summitElevationM) / 2
+                                            val est = AirInterpolator.estimateForPoint(
+                                                lat = climb.lat,
+                                                lon = climb.lon,
+                                                labelKa = "${climb.nameKa} (${climb.avgGradientPct}% • +${climb.elevationGainM} მ)",
+                                                stations = latestStations,
+                                                targetElevationM = midElev,
+                                                climbGradientPct = climb.avgGradientPct
+                                            )
+                                            focusedStation = null
+                                            focusedBusStop = null
+                                            focusedParkBusyness = null
+                                            tappedPointEstimate = est
+                                            animateCameraTo(climb.lat, climb.lon)
+                                            return@addOnMapClickListener true
+                                        }
+                                    }
+                                }
+                            }
+
+                            // No overlay marker hit — check if user tapped right on a bus stop icon on the base map!
+                            searchResults = emptyList()
+                            if (map.cameraPosition.zoom >= 14.2) {
+                                scope.launch {
+                                    val nearbyStop = BusStopService.fetchBusStopDetails(
+                                        lat = latLng.latitude,
+                                        lon = latLng.longitude,
+                                        maxRadiusM = 45
+                                    )
+                                    if (nearbyStop != null) {
+                                        focusedStation = null
+                                        tappedPointEstimate = null
+                                        focusedParkBusyness = null
+                                        onClearMapTarget()
+                                        focusedBusStop = nearbyStop
+                                        isLoadingBusStop = false
+                                    } else {
+                                        val est = AirInterpolator.estimateForPoint(
+                                            lat = latLng.latitude,
+                                            lon = latLng.longitude,
+                                            labelKa = "მისამართი იტვირთება...",
+                                            stations = latestStations
+                                        )
+                                        if (est != null) {
+                                            focusedStation = null
+                                            focusedBusStop = null
+                                            focusedParkBusyness = null
+                                            tappedPointEstimate = est
+                                            onClearMapTarget()
+                                            val resolvedName = PlaceGeocoder.reverseGeocodeKa(latLng.latitude, latLng.longitude)
+                                            val current = tappedPointEstimate
+                                            if (current != null &&
+                                                current.lat == latLng.latitude &&
+                                                current.lon == latLng.longitude
+                                            ) {
+                                                tappedPointEstimate = current.copy(
+                                                    labelKa = resolvedName ?: "არჩეული წერტილი"
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                true
+                            } else {
                                 val est = AirInterpolator.estimateForPoint(
-                                    lat = climb.lat,
-                                    lon = climb.lon,
-                                    labelKa = "${climb.nameKa} (${climb.avgGradientPct}% • +${climb.elevationGainM} მ)",
-                                    stations = state.stations,
-                                    targetElevationM = midElev,
-                                    climbGradientPct = climb.avgGradientPct
+                                    lat = latLng.latitude,
+                                    lon = latLng.longitude,
+                                    labelKa = "მისამართი იტვირთება...",
+                                    stations = latestStations
                                 )
-                                focusedStation = null
-                                tappedPointEstimate = est
-                                mapView.controller.animateTo(GeoPoint(climb.lat, climb.lon))
-                                true
+                                if (est != null) {
+                                    focusedStation = null
+                                    focusedBusStop = null
+                                    focusedParkBusyness = null
+                                    tappedPointEstimate = est
+                                    onClearMapTarget()
+                                    scope.launch {
+                                        val resolvedName = PlaceGeocoder.reverseGeocodeKa(latLng.latitude, latLng.longitude)
+                                        val current = tappedPointEstimate
+                                        if (current != null &&
+                                            current.lat == latLng.latitude &&
+                                            current.lon == latLng.longitude
+                                        ) {
+                                            tappedPointEstimate = current.copy(
+                                                labelKa = resolvedName ?: "არჩეული წერტილი"
+                                            )
+                                        }
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
                             }
                         }
-                        mapView.overlays.add(marker)
-                    }
-                }
 
-                // Optional: Green Walking Parks markers (OFF by default for cleaner map)
-                if (showParksOverlay && !isNavigating) {
-                    GeorgianWalkingSpots.parksAndZones.forEach { park ->
-                        val marker = Marker(mapView).apply {
-                            position = GeoPoint(park.lat, park.lon)
-                            title = park.nameKa
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                            icon = createBadgeMarkerDrawable(
-                                context = context,
-                                fillColor = android.graphics.Color.parseColor("#065F46"),
-                                borderColor = android.graphics.Color.parseColor("#6EE7B7"),
-                                textColor = android.graphics.Color.WHITE,
-                                label = "🌳 პარკი"
-                            )
-                            setOnMarkerClickListener { _, _ ->
-                                val est = AirInterpolator.estimateForPoint(
-                                    lat = park.lat,
-                                    lon = park.lon,
-                                    labelKa = park.nameKa,
-                                    stations = state.stations,
-                                    targetElevationM = park.elevationM
-                                )
-                                focusedStation = null
-                                tappedPointEstimate = est
-                                mapView.controller.animateTo(GeoPoint(park.lat, park.lon))
-                                true
-                            }
+                        loadIhaeriMapStyle(map, activeStyle, isDark) {
+                            styleVersion++
                         }
-                        mapView.overlays.add(marker)
                     }
                 }
-
-                // Official monitoring station markers
-                if (!isNavigating) {
-                    state.stations.forEach { st ->
-                        val level = if (state.mapFilterPollutant == null) {
-                            st.overallLevel
-                        } else {
-                            st.pollutants[state.mapFilterPollutant]?.level ?: AqiLevel.NO_DATA
-                        }
-                        val marker = Marker(mapView).apply {
-                            position = GeoPoint(st.lat, st.lon)
-                            title = st.displayName()
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                            icon = createAqiMarkerDrawable(
-                                context = context,
-                                fillColor = level.color.toArgb(),
-                                textColor = Color.White.toArgb(),
-                                label = if (st.cycling.score > 0) "${st.cycling.score}" else "?",
-                                isCustomPin = false
-                            )
-                            setOnMarkerClickListener { _, _ ->
-                                tappedPointEstimate = null
-                                onClearMapTarget()
-                                focusedStation = st
-                                mapView.controller.animateTo(GeoPoint(st.lat, st.lon))
-                                true
-                            }
-                        }
-                        mapView.overlays.add(marker)
-                    }
+            },
+            onRelease = { mv ->
+                busFetchJob?.cancel()
+                mv.keepScreenOn = false
+                mv.onPause()
+                mv.onStop()
+                mv.onDestroy()
+                if (mapViewRef === mv) {
+                    mapViewRef = null
+                    mapLibreRef = null
                 }
-
-                // User's live GPS marker — matches selected startup mode (🏠, 🚴, 🚶, 🚗, 🏃)
-                if (effectiveGps != null) {
-                    val myEmoji = state.userContextMode.emoji
-                    val gpsMarker = Marker(mapView).apply {
-                        position = GeoPoint(effectiveGps.first, effectiveGps.second)
-                        title = "ჩემი ლოკაცია (${state.userContextMode.shortKa})"
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        icon = createAqiMarkerDrawable(
-                            context = context,
-                            fillColor = android.graphics.Color.parseColor("#0D9488"),
-                            textColor = android.graphics.Color.WHITE,
-                            label = myEmoji,
-                            isCustomPin = true
-                        )
-                    }
-                    mapView.overlays.add(gpsMarker)
-                }
-
-                // Selected custom point / searched building pin
-                val customPt = tappedPointEstimate
-                if (customPt != null && !isNavigating) {
-                    val customMarker = Marker(mapView).apply {
-                        position = GeoPoint(customPt.lat, customPt.lon)
-                        title = customPt.labelKa
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        icon = createAqiMarkerDrawable(
-                            context = context,
-                            fillColor = customPt.overallLevel.color.toArgb(),
-                            textColor = Color.White.toArgb(),
-                            label = "~${customPt.cycling.score}",
-                            isCustomPin = true
-                        )
-                    }
-                    mapView.overlays.add(customMarker)
-                }
-
-                mapView.invalidate()
             }
         )
 
@@ -809,9 +1398,14 @@ fun MapScreen(
                                                 stations = state.stations
                                             )
                                             focusedStation = null
+                                            focusedBusStop = null
+                                            focusedParkBusyness = null
                                             tappedPointEstimate = est
-                                            mapViewRef?.controller?.animateTo(GeoPoint(place.lat, place.lon))
-                                            mapViewRef?.controller?.setZoom(16.5)
+                                            animateCameraTo(
+                                                lat = place.lat,
+                                                lon = place.lon,
+                                                zoom = 16.5
+                                            )
                                         }
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -847,18 +1441,18 @@ fun MapScreen(
                     }
                 }
 
-                // Clean High-Contrast Map Layer & Overlay Chips
+                // Clean High-Contrast Map Style & Overlay Chips (including Bus Stops & Park Busyness!)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    GoogleMapLayer.entries.forEach { layer ->
-                        val selected = activeLayer == layer
+                    IhaeriMapStyle.entries.forEach { mode ->
+                        val selected = activeStyle == mode
                         FilterChip(
                             selected = selected,
-                            onClick = { activeLayer = layer },
+                            onClick = { activeStyle = mode },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Layers,
@@ -866,7 +1460,7 @@ fun MapScreen(
                                     modifier = Modifier.size(15.dp)
                                 )
                             },
-                            label = { Text(layer.labelKa, style = MaterialTheme.typography.labelSmall) },
+                            label = { Text(mode.labelKa, style = MaterialTheme.typography.labelSmall) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = VeloColors.AccentTeal,
                                 selectedLabelColor = Color.White,
@@ -876,6 +1470,42 @@ fun MapScreen(
                             )
                         )
                     }
+
+                    FilterChip(
+                        selected = showBusStopsOverlay,
+                        onClick = {
+                            val next = !showBusStopsOverlay
+                            showBusStopsOverlay = next
+                            if (!next) {
+                                focusedBusStop = null
+                                nearbyBusStops = emptyList()
+                            } else {
+                                mapLibreRef?.cameraPosition?.let { cam ->
+                                    val t = cam.target
+                                    if (t != null && cam.zoom >= 14.0) {
+                                        scope.launch {
+                                            nearbyBusStops = BusStopService.fetchNearbyBusStops(t.latitude, t.longitude)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.DirectionsBus,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = { Text("ავტობუსები", style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFF0284C7),
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White,
+                            containerColor = VeloColors.Surface.copy(alpha = 0.96f),
+                            labelColor = VeloColors.TextPrimary
+                        )
+                    )
 
                     FilterChip(
                         selected = showParksOverlay,
@@ -925,13 +1555,15 @@ fun MapScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val activeFilterBg = if (isDark) VeloColors.AccentTeal else Color(0xFF0F172A)
+                    val activeFilterFg = if (isDark) Color(0xFF042F2E) else Color.White
                     FilterChip(
                         selected = state.mapFilterPollutant == null,
                         onClick = { onFilterPollutant(null) },
                         label = { Text("ყველა", style = MaterialTheme.typography.labelSmall) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFF0F172A),
-                            selectedLabelColor = Color.White,
+                            selectedContainerColor = activeFilterBg,
+                            selectedLabelColor = activeFilterFg,
                             containerColor = VeloColors.Surface.copy(alpha = 0.95f),
                             labelColor = VeloColors.TextPrimary
                         )
@@ -943,8 +1575,8 @@ fun MapScreen(
                             onClick = { onFilterPollutant(pType) },
                             label = { Text(pType.symbol, style = MaterialTheme.typography.labelSmall) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF0F172A),
-                                selectedLabelColor = Color.White,
+                                selectedContainerColor = activeFilterBg,
+                                selectedLabelColor = activeFilterFg,
                                 containerColor = VeloColors.Surface.copy(alpha = 0.95f),
                                 labelColor = VeloColors.TextPrimary
                             )
@@ -954,7 +1586,7 @@ fun MapScreen(
             }
         }
 
-        // Right-side 3D/2D Toggle + My Location + Zoom Controls
+        // Right-side My Location + Zoom Controls (clean — no 2D/3D toggle!)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -962,29 +1594,15 @@ fun MapScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Surface(
-                onClick = { is3DMode = !is3DMode },
-                shape = RoundedCornerShape(12.dp),
-                color = if (is3DMode) Color(0xFF0F172A) else VeloColors.Surface.copy(alpha = 0.96f),
-                shadowElevation = 3.dp,
-                border = BorderStroke(1.dp, if (is3DMode) Color(0xFF10B981) else VeloColors.Border),
-                modifier = Modifier.size(42.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = if (is3DMode) "3D" else "2D",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (is3DMode) Color(0xFF6EE7B7) else VeloColors.TextPrimary
-                    )
-                }
-            }
-            Surface(
                 onClick = {
                     onRequestMyLocation()
                     val pos = liveNavLatLon ?: state.userLatLon
                     pos?.let { (lat, lon) ->
-                        mapViewRef?.controller?.animateTo(GeoPoint(lat, lon))
-                        mapViewRef?.controller?.setZoom(if (isNavigating) 17.5 else 15.8)
+                        animateCameraTo(
+                            lat = lat,
+                            lon = lon,
+                            zoom = if (isNavigating) 17.5 else 16.0
+                        )
                     }
                 },
                 shape = RoundedCornerShape(12.dp),
@@ -998,7 +1616,7 @@ fun MapScreen(
                 }
             }
             Surface(
-                onClick = { mapViewRef?.controller?.zoomIn() },
+                onClick = { mapLibreRef?.animateCamera(CameraUpdateFactory.zoomIn()) },
                 shape = RoundedCornerShape(12.dp),
                 color = VeloColors.Surface.copy(alpha = 0.96f),
                 shadowElevation = 3.dp,
@@ -1010,7 +1628,7 @@ fun MapScreen(
                 }
             }
             Surface(
-                onClick = { mapViewRef?.controller?.zoomOut() },
+                onClick = { mapLibreRef?.animateCamera(CameraUpdateFactory.zoomOut()) },
                 shape = RoundedCornerShape(12.dp),
                 color = VeloColors.Surface.copy(alpha = 0.96f),
                 shadowElevation = 3.dp,
@@ -1033,6 +1651,7 @@ fun MapScreen(
         ) {
             val st = focusedStation
             val pt = tappedPointEstimate
+            val busStop = focusedBusStop
             val route = activeRoute
 
             if (isNavigating && route != null) {
@@ -1142,7 +1761,7 @@ fun MapScreen(
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = VeloColors.AccentTeal,
-                                contentColor = Color.White
+                                contentColor = if (isDark) Color(0xFF042F2E) else Color.White
                             )
                         ) {
                             Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1151,8 +1770,180 @@ fun MapScreen(
                         }
                     }
                 }
+            } else if (busStop != null) {
+                val stopAir = remember(busStop.lat, busStop.lon, state.stations) {
+                    AirInterpolator.estimateForPoint(
+                        lat = busStop.lat,
+                        lon = busStop.lon,
+                        labelKa = busStop.nameKa,
+                        stations = state.stations
+                    )
+                }
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = VeloColors.Surface.copy(alpha = 0.98f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                    border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "🚌 ${busStop.nameKa}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = VeloColors.TextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val metaParts = buildList {
+                                    busStop.stopCode?.let { add("ID $it") }
+                                    if (busStop.hasShelter) add("გადახურული")
+                                    if (busStop.hasBench) add("სკამი")
+                                    stopAir?.let { add("🌿 ჰაერი ~${it.cycling.score}/100") }
+                                }
+                                if (metaParts.isNotEmpty()) {
+                                    Text(
+                                        text = metaParts.joinToString(" • "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VeloColors.TextSecondary
+                                    )
+                                }
+                            }
+                            IconButton(onClick = {
+                                focusedBusStop = null
+                                isLoadingBusStop = false
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "დახურვა",
+                                    tint = VeloColors.TextSecondary
+                                )
+                            }
+                        }
+
+                        if (isLoadingBusStop) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFF0284C7)
+                                )
+                                Text(
+                                    text = "იტვირთება ავტობუსების მარშრუტები...",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VeloColors.TextSecondary
+                                )
+                            }
+                        } else if (busStop.routes.isEmpty()) {
+                            Text(
+                                text = "ამ გაჩერებაზე მარშრუტების ნომრები OSM ბაზაში ჯერ არ არის მითითებული",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VeloColors.TextMuted
+                            )
+                        } else {
+                            // Route number chips strip
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                busStop.routes.forEach { rt ->
+                                    val badgeColor = if (rt.isMinibus) Color(0xFFD97706) else Color(0xFF0284C7)
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = badgeColor.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.5f))
+                                    ) {
+                                        Text(
+                                            text = "${if (rt.isMinibus) "🚐" else "🚌"} №${rt.ref}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDark) badgeColor.copy(alpha = 0.95f) else badgeColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Scrollable route details list
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 138.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                busStop.routes.forEach { rt ->
+                                    val direction = when {
+                                        !rt.fromKa.isNullOrBlank() && !rt.toKa.isNullOrBlank() -> "${rt.fromKa} → ${rt.toKa}"
+                                        rt.nameKa.isNotBlank() -> rt.nameKa
+                                        else -> rt.vehicleTypeKa
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(VeloColors.SurfaceElevated)
+                                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "№${rt.ref}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (rt.isMinibus) Color(0xFFD97706) else Color(0xFF0284C7)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = direction,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = VeloColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (!rt.intervalKa.isNullOrBlank()) {
+                                                Text(
+                                                    text = "ინტერვალი: ${rt.intervalKa}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = VeloColors.TextMuted
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = { buildRouteTo(busStop.lat, busStop.lon, busStop.nameKa, NavTravelMode.WALK) },
+                            enabled = !isRouting,
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(vertical = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF0284C7),
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Text("🚶 ფეხით გზა გაჩერებამდე", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
             } else if (pt != null) {
                 val accent = pt.overallLevel.color
+                val parkBusy = focusedParkBusyness
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = VeloColors.Surface.copy(alpha = 0.98f)),
@@ -1183,6 +1974,7 @@ fun MapScreen(
                             }
                             IconButton(onClick = {
                                 tappedPointEstimate = null
+                                focusedParkBusyness = null
                                 onClearMapTarget()
                             }) {
                                 Icon(
@@ -1190,6 +1982,55 @@ fun MapScreen(
                                     contentDescription = "დახურვა",
                                     tint = VeloColors.TextSecondary
                                 )
+                            }
+                        }
+
+                        // Prominent Park Crowd Load Bar when viewing a park
+                        if (parkBusy != null) {
+                            val busyColor = Color(parkBusy.level.colorHex)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = busyColor.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, busyColor.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "👥 დატვირთულობა: ${parkBusy.percent}% • ${parkBusy.level.labelKa}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = busyColor
+                                        )
+                                        Text(
+                                            text = parkBusy.peakHoursKa,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = VeloColors.TextSecondary
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { parkBusy.percent / 100f },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(50)),
+                                        color = busyColor,
+                                        trackColor = VeloColors.SurfaceElevated
+                                    )
+                                    Text(
+                                        text = parkBusy.detailKa,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VeloColors.TextSecondary
+                                    )
+                                }
                             }
                         }
 
@@ -1293,7 +2134,7 @@ fun MapScreen(
                                 contentPadding = PaddingValues(vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = VeloColors.AccentTeal,
-                                    contentColor = Color.White
+                                    contentColor = if (isDark) Color(0xFF042F2E) else Color.White
                                 )
                             ) {
                                 Text(
@@ -1398,7 +2239,7 @@ fun MapScreen(
                                 contentPadding = PaddingValues(vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = VeloColors.AccentTeal,
-                                    contentColor = Color.White
+                                    contentColor = if (isDark) Color(0xFF042F2E) else Color.White
                                 )
                             ) {
                                 Text("🧭 გზა აქამდე", style = MaterialTheme.typography.labelMedium)
@@ -1408,7 +2249,7 @@ fun MapScreen(
                 }
             }
 
-            // Legend Bar (hidden during active turn-by-turn navigation for unobstructed 3D view)
+            // Legend Bar (hidden during active turn-by-turn navigation for unobstructed view)
             if (!isNavigating) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -1454,15 +2295,17 @@ fun MapScreen(
     }
 }
 
-private fun createAqiMarkerDrawable(
+private fun createAqiMarkerBitmap(
     context: android.content.Context,
     fillColor: Int,
     textColor: Int,
     label: String,
-    isCustomPin: Boolean
-): BitmapDrawable {
+    isCustomPin: Boolean,
+    sizeDp: Int? = null
+): Bitmap {
     val density = context.resources.displayMetrics.density
-    val sizePx = ((if (isCustomPin) 44 else 38) * density).toInt()
+    val finalDp = sizeDp ?: if (isCustomPin) 44 else 38
+    val sizePx = (finalDp * density).toInt()
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val cx = sizePx / 2f
@@ -1481,7 +2324,7 @@ private fun createAqiMarkerDrawable(
     val isEmoji = label.any { Character.getType(it) == Character.SURROGATE.toInt() || it.code > 0x2600 }
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = textColor
-        textSize = (if (isEmoji) 19f else if (isCustomPin) 11f else 11.5f) * density
+        textSize = (if (isEmoji) (if (finalDp <= 32) 14f else 19f) else if (isCustomPin) 11f else 11.5f) * density
         textAlign = Paint.Align.CENTER
         isFakeBoldText = !isEmoji
     }
@@ -1491,16 +2334,16 @@ private fun createAqiMarkerDrawable(
     val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
     canvas.drawText(label, cx, textY, textPaint)
 
-    return BitmapDrawable(context.resources, bitmap)
+    return bitmap
 }
 
-private fun createBadgeMarkerDrawable(
+private fun createBadgeMarkerBitmap(
     context: android.content.Context,
     fillColor: Int,
     borderColor: Int,
     textColor: Int,
     label: String
-): BitmapDrawable {
+): Bitmap {
     val density = context.resources.displayMetrics.density
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = textColor
@@ -1509,11 +2352,11 @@ private fun createBadgeMarkerDrawable(
         isFakeBoldText = true
     }
     val padX = 8f * density
-    val w = (textPaint.measureText(label) + padX * 2).toInt().coerceAtLeast((40 * density).toInt())
+    val w = (textPaint.measureText(label) + padX * 2).toInt().coerceAtLeast((42 * density).toInt())
     val h = (24 * density).toInt()
     val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    val rect = android.graphics.RectF(1.5f * density, 1.5f * density, w - 1.5f * density, h - 1.5f * density)
+    val rect = RectF(1.5f * density, 1.5f * density, w - 1.5f * density, h - 1.5f * density)
     val r = h / 2f
 
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1530,5 +2373,5 @@ private fun createBadgeMarkerDrawable(
     canvas.drawRoundRect(rect, r, r, strokePaint)
     val textY = h / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
     canvas.drawText(label, w / 2f, textY, textPaint)
-    return BitmapDrawable(context.resources, bitmap)
+    return bitmap
 }

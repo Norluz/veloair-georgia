@@ -28,9 +28,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.LocationOn
@@ -103,8 +105,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            VeloAirTheme {
-                VeloAirApp()
+            val vm: AirViewModel = viewModel()
+            val state by vm.uiState.collectAsStateWithLifecycle()
+            VeloAirTheme(darkTheme = state.isDarkTheme) {
+                VeloAirApp(vm = vm)
             }
         }
     }
@@ -261,6 +265,13 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                         modifier = Modifier.size(15.dp)
                                     )
                                 }
+                            }
+                            IconButton(onClick = { vm.toggleDarkTheme() }) {
+                                Icon(
+                                    imageVector = if (state.isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                    contentDescription = "თემის შეცვლა",
+                                    tint = if (state.isDarkTheme) Color(0xFFFDE047) else VeloColors.TextSecondary
+                                )
                             }
                             IconButton(onClick = { showProfileSheet = true }) {
                                 Icon(
@@ -558,6 +569,8 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     updateState = state.updateState,
                                     alertSettings = state.alertSettings,
                                     selectedCity = state.selectedCity,
+                                    isDarkTheme = state.isDarkTheme,
+                                    onSetDarkTheme = vm::setDarkTheme,
                                     onUpdateAlertSettings = vm::updateAlertSettings,
                                     onPreviewSound = vm::previewSound,
                                     onRequestNotificationPermission = {

@@ -67,6 +67,12 @@ class AlertPreferences(context: Context) {
         prefs.edit().putString(KEY_SELECTED_CITY, cityKa).apply()
     }
 
+    fun isDarkTheme(): Boolean = prefs.getBoolean(KEY_DARK_THEME, false)
+
+    fun saveDarkTheme(isDark: Boolean) {
+        prefs.edit().putBoolean(KEY_DARK_THEME, isDark).apply()
+    }
+
     fun saveSnapshot(
         tempC: Double?,
         aqiRank: Int?,
@@ -119,5 +125,6 @@ class AlertPreferences(context: Context) {
         private const val KEY_LAST_ALERT_ID = "last_alert_id"
         private const val KEY_LAST_ALERT_TS = "last_alert_ts"
         private const val KEY_SELECTED_CITY = "selected_city_ka"
+        private const val KEY_DARK_THEME = "is_dark_theme"
     }
 }
