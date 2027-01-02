@@ -86,7 +86,7 @@ object BusStopService {
         val safeElapsed = elapsedSeconds.coerceAtLeast(0L)
         val remainingSec = (arrivalMinutes * 60L - safeElapsed).coerceAtLeast(0L)
         if (!isRealtime) {
-            val mins = (remainingSec / 60L).coerceAtLeast(0L)
+            val mins = ((remainingSec + 59L) / 60L).coerceAtLeast(0L)
             return if (mins <= 0L) "< 1 წთ" else "~$mins წთ"
         }
         return when {
