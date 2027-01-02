@@ -580,4 +580,47 @@ class SecurityAndResilienceTest {
         )
         assertTrue(urgentMinibus.contains("ახლოსაა"))
     }
+
+    @Test
+    fun approachingVehicleFilteringAndPolylineExtrapolationWorkCorrectly() {
+        val stops = listOf(
+            ge.veloair.app.data.BusStopInfo("1:S0", "გაჩერება 0", "100", 41.7200, 44.7400, isTtcOfficial = true),
+            ge.veloair.app.data.BusStopInfo("1:S1", "გაჩერება 1", "101", 41.7220, 44.7400, isTtcOfficial = true),
+            ge.veloair.app.data.BusStopInfo("1:S2", "გაჩერება 2", "102", 41.7240, 44.7400, isTtcOfficial = true),
+            ge.veloair.app.data.BusStopInfo("1:S3", "გაჩერება 3", "103", 41.7250, 44.7400, isTtcOfficial = true)
+        )
+        val arrival401 = ge.veloair.app.data.LiveBusArrival(
+            shortName = "401",
+            colorHex = 0xFF0033B4L,
+            headsignKa = "სახელმწიფო უნივერსიტეტი",
+            isMinibus = true,
+            realtime = true,
+            arrivalMinutes = 2,
+            scheduledMinutes = null,
+            patternSuffix = "0:01"
+        )
+        // Vehicle A is only ~111m away at S3 (already PASSED S2!), Vehicle B is ~445m away at S0 (APPROACHING S2)
+        val posJson = """
+            [
+              {"lat":41.7250,"lon":44.7400,"heading":0,"nextStopId":"1:S3"},
+              {"lat":41.7200,"lon":44.7400,"heading":0,"nextStopId":"1:S0"}
+            ]
+        """.trimIndent()
+        val ranked = BusStopService.parseTtcPositionsJson(posJson, arrival401, stops, stops[2], stops)
+        assertEquals(2, ranked.size)
+        assertEquals("1:S0", ranked[0].nextStopId)
+        assertEquals(2, ranked[0].stopsAway)
+        assertTrue(ranked[0].routeDistanceToStopM != null && ranked[0].routeDistanceToStopM!! > 350)
+        assertEquals("1:S3", ranked[1].nextStopId)
+        assertEquals(-1, ranked[1].stopsAway)
+
+        // Straight north-south polyline dead-reckoning checks
+        val line = listOf(41.7200 to 44.7400, 41.7250 to 44.7400)
+        val moved40 = BusStopService.extrapolateAlongPolyline(41.7200, 44.7400, line, 40.0)
+        assertTrue("Expected ~0.00036 deg north, got ${moved40.first - 41.7200}", moved40.first - 41.7200 in 0.00028..0.00045)
+
+        val clamped = BusStopService.extrapolateAlongPolyline(41.7200, 44.7400, line, 500.0)
+        val movedDistM = ge.veloair.app.data.AirInterpolator.haversineKm(41.7200, 44.7400, clamped.first, clamped.second) * 1000.0
+        assertTrue("Expected advance clamped <= 86m, got $movedDistM", movedDistM in 80.0..86.0)
+    }
 }

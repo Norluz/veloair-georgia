@@ -47,7 +47,24 @@ data class LiveBusVehicle(
     val lon: Double,
     val heading: Int,
     val nearestStopNameKa: String,
-    val distanceToUserStopM: Int
+    val distanceToUserStopM: Int,
+    val nextStopId: String = "",
+    val routeStopIndex: Int = -1,
+    val stopsAway: Int? = null,
+    val routeDistanceToStopM: Int? = null
+)
+
+data class RouteDirectionBundle(
+    val routeId: String,
+    val shortName: String,
+    val isMinibus: Boolean,
+    val patternSuffix: String,
+    val headsignKa: String,
+    val originNameKa: String,
+    val destinationNameKa: String,
+    val stops: List<BusStopInfo>,
+    val polyline: List<Pair<Double, Double>>,
+    val allPatterns: List<Pair<String, String>>
 )
 
 data class RouteDirectionEta(
@@ -56,7 +73,8 @@ data class RouteDirectionEta(
     val nearestStop: BusStopInfo,
     val walkDistanceM: Int,
     val arrivals: List<LiveBusArrival>,
-    val fetchedAtMs: Long
+    val fetchedAtMs: Long,
+    val routeStops: List<BusStopInfo> = emptyList()
 )
 
 data class RouteSearchEtaResult(
@@ -154,17 +172,65 @@ object BusStopService {
         ttcRemainingSec: Long,
         vehicleDistanceM: Int?,
         isMinibus: Boolean,
-        isApproaching: Boolean
+        isApproaching: Boolean,
+        isRouteDistance: Boolean = false
     ): Long {
         val safeTtc = ttcRemainingSec.coerceAtLeast(0L)
         if (vehicleDistanceM == null || vehicleDistanceM < 0) return safeTtc
-        if (vehicleDistanceM <= 1100 && (isApproaching || vehicleDistanceM <= 450)) {
-            val roadDistM = vehicleDistanceM * 1.18
-            val speedMps = if (isMinibus) 7.5 else 5.6
-            val gpsEtaSec = (roadDistM / speedMps).roundToLong() + 12L
+        if (vehicleDistanceM <= 1300 && (isApproaching || vehicleDistanceM <= 500)) {
+            val roadFactor = if (isRouteDistance) 1.06 else 1.18
+            val roadDistM = vehicleDistanceM * roadFactor
+            val speedMps = if (isMinibus) 7.8 else 5.8
+            val bufferSec = if (isMinibus) 8L else 11L
+            val gpsEtaSec = (roadDistM / speedMps).roundToLong() + bufferSec
             return minOf(safeTtc, gpsEtaSec).coerceAtLeast(0L)
         }
         return safeTtc
+    }
+
+    internal fun extrapolateAlongPolyline(
+        lat: Double,
+        lon: Double,
+        polyline: List<Pair<Double, Double>>,
+        advanceMeters: Double
+    ): Pair<Double, Double> {
+        val advance = advanceMeters.coerceIn(0.0, 85.0)
+        if (advance <= 0.5 || polyline.size < 2) return lat to lon
+        if (!SafeHttpClient.isValidGeoCoord(lat, lon)) return lat to lon
+
+        var bestIdx = 0
+        var bestDistM = Double.MAX_VALUE
+        for (i in polyline.indices) {
+            val dM = AirInterpolator.haversineKm(lat, lon, polyline[i].first, polyline[i].second) * 1000.0
+            if (dM < bestDistM) {
+                bestDistM = dM
+                bestIdx = i
+            }
+        }
+
+        var remaining = advance
+        var curLat = polyline[bestIdx].first
+        var curLon = polyline[bestIdx].second
+        var idx = bestIdx
+        while (idx < polyline.lastIndex && remaining > 0.0) {
+            val next = polyline[idx + 1]
+            val segLenM = AirInterpolator.haversineKm(curLat, curLon, next.first, next.second) * 1000.0
+            if (segLenM <= 0.01) {
+                idx++
+                continue
+            }
+            if (remaining <= segLenM) {
+                val t = remaining / segLenM
+                val outLat = curLat + (next.first - curLat) * t
+                val outLon = curLon + (next.second - curLon) * t
+                return if (SafeHttpClient.isValidGeoCoord(outLat, outLon)) outLat to outLon else lat to lon
+            }
+            remaining -= segLenM
+            curLat = next.first
+            curLon = next.second
+            idx++
+        }
+        return if (SafeHttpClient.isValidGeoCoord(curLat, curLon)) curLat to curLon else lat to lon
     }
 
     fun formatHomeDepartureAdviceKa(
@@ -204,7 +270,7 @@ object BusStopService {
                 .get()
                 .header("X-Api-Key", TTC_API_KEY)
                 .header("Accept", "application/json")
-                .header("User-Agent", "ihaeri/4.4.2 (Android)")
+                .header("User-Agent", "ihaeri/4.6.0 (Android)")
             if (noCache) {
                 builder
                     .header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -480,7 +546,8 @@ object BusStopService {
                     nearestStop = nearestStop,
                     walkDistanceM = closestPair.second,
                     arrivals = matched.take(4),
-                    fetchedAtMs = System.currentTimeMillis()
+                    fetchedAtMs = System.currentTimeMillis(),
+                    routeStops = stops
                 )
             )
         }
@@ -510,9 +577,79 @@ object BusStopService {
         parsed
     }
 
+    suspend fun fetchRouteDirectionBundle(
+        shortName: String,
+        isMinibus: Boolean,
+        preferredPatternSuffix: String = ""
+    ): RouteDirectionBundle? = withContext(Dispatchers.IO) {
+        val routes = loadAllTtcRoutes()
+        if (routes.isEmpty()) return@withContext null
+        val route = routes.firstOrNull {
+            it.shortName.equals(shortName, ignoreCase = true) && it.isMinibus == isMinibus
+        } ?: routes.firstOrNull {
+            it.shortName.equals(shortName, ignoreCase = true)
+        } ?: return@withContext null
+
+        val routeRaw = executeTtcGet("$TTC_V3_BASE_URL/routes/${route.id}?locale=ka") ?: return@withContext null
+        val allPatterns = parseTtcRoutePatternsJson(routeRaw).take(2)
+        val matchedPattern = allPatterns.firstOrNull {
+            preferredPatternSuffix.isNotBlank() && it.first == preferredPatternSuffix
+        } ?: allPatterns.firstOrNull()
+        val activeSuffix = matchedPattern?.first ?: preferredPatternSuffix.ifBlank { "0:01" }
+        val headsign = matchedPattern?.second.orEmpty()
+
+        val stopsRaw = executeTtcGet(
+            "$TTC_V3_BASE_URL/routes/${route.id}/stops?patternSuffix=$activeSuffix&locale=ka"
+        )
+        val stops = if (!stopsRaw.isNullOrBlank()) parseTtcStopsJson(stopsRaw) else emptyList()
+
+        val primaryForward = !activeSuffix.startsWith("1")
+        fun fetchDecodedPolyline(forward: Boolean): List<Pair<Double, Double>> {
+            val polyRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/polyline?forward=$forward") ?: return emptyList()
+            val encoded = runCatching { JSONObject(polyRaw).optString("encodedValue", "") }.getOrDefault("")
+            return if (encoded.isNotBlank()) decodeEncodedPolyline(encoded) else emptyList()
+        }
+
+        var poly = fetchDecodedPolyline(primaryForward)
+        if (stops.size >= 2 && poly.size >= 2) {
+            val firstStop = stops.first()
+            val lastStop = stops.last()
+            val dStartToFirst = AirInterpolator.haversineKm(poly.first().first, poly.first().second, firstStop.lat, firstStop.lon)
+            val dStartToLast = AirInterpolator.haversineKm(poly.first().first, poly.first().second, lastStop.lat, lastStop.lon)
+            if (dStartToLast < dStartToFirst) {
+                val altPoly = fetchDecodedPolyline(!primaryForward)
+                if (altPoly.size >= 2) {
+                    val altStartToFirst = AirInterpolator.haversineKm(altPoly.first().first, altPoly.first().second, firstStop.lat, firstStop.lon)
+                    val altStartToLast = AirInterpolator.haversineKm(altPoly.first().first, altPoly.first().second, lastStop.lat, lastStop.lon)
+                    poly = if (altStartToFirst <= altStartToLast) altPoly else poly.reversed()
+                } else {
+                    poly = poly.reversed()
+                }
+            }
+        } else if (poly.isEmpty()) {
+            poly = fetchDecodedPolyline(!primaryForward)
+        }
+
+        val originName = stops.firstOrNull()?.nameKa.orEmpty()
+        val destName = headsign.ifBlank { stops.lastOrNull()?.nameKa.orEmpty() }
+        RouteDirectionBundle(
+            routeId = route.id,
+            shortName = route.shortName,
+            isMinibus = route.isMinibus,
+            patternSuffix = activeSuffix,
+            headsignKa = destName,
+            originNameKa = originName,
+            destinationNameKa = destName,
+            stops = stops,
+            polyline = poly,
+            allPatterns = allPatterns
+        )
+    }
+
     suspend fun fetchLiveVehiclePositions(
         arrival: LiveBusArrival,
-        targetStop: BusStopInfo
+        targetStop: BusStopInfo,
+        routeStops: List<BusStopInfo> = emptyList()
     ): List<LiveBusVehicle> = withContext(Dispatchers.IO) {
         val routes = loadAllTtcRoutes()
         if (routes.isEmpty()) return@withContext emptyList()
@@ -525,18 +662,31 @@ object BusStopService {
         val allStops = loadAllTtcStops()
         val primaryForward = !arrival.patternSuffix.startsWith("1")
         val primaryRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/positions?forward=$primaryForward", noCache = true)
-        var vehicles = if (!primaryRaw.isNullOrBlank()) {
-            parseTtcPositionsJson(primaryRaw, arrival, allStops, targetStop)
+        val primaryVehicles = if (!primaryRaw.isNullOrBlank()) {
+            parseTtcPositionsJson(primaryRaw, arrival, allStops, targetStop, routeStops)
         } else {
             emptyList()
         }
-        if (vehicles.isEmpty()) {
-            val altRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/positions?forward=${!primaryForward}", noCache = true)
-            if (!altRaw.isNullOrBlank()) {
-                vehicles = parseTtcPositionsJson(altRaw, arrival, allStops, targetStop)
-            }
+
+        val primaryHasApproaching = primaryVehicles.any { it.stopsAway != null && it.stopsAway >= 0 }
+        val needAlt = primaryVehicles.isEmpty() || (routeStops.isNotEmpty() && !primaryHasApproaching)
+        if (!needAlt) return@withContext primaryVehicles
+
+        val altRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/positions?forward=${!primaryForward}", noCache = true)
+        val altVehicles = if (!altRaw.isNullOrBlank()) {
+            parseTtcPositionsJson(altRaw, arrival, allStops, targetStop, routeStops)
+        } else {
+            emptyList()
         }
-        vehicles
+        if (primaryVehicles.isEmpty()) return@withContext altVehicles
+        if (altVehicles.isEmpty()) return@withContext primaryVehicles
+
+        val altHasApproaching = altVehicles.any { it.stopsAway != null && it.stopsAway >= 0 }
+        if (altHasApproaching && !primaryHasApproaching) return@withContext altVehicles
+
+        val primaryMatches = primaryVehicles.count { it.routeStopIndex >= 0 }
+        val altMatches = altVehicles.count { it.routeStopIndex >= 0 }
+        if (altMatches > primaryMatches) altVehicles else primaryVehicles
     }
 
     suspend fun fetchRoutePolyline(arrival: LiveBusArrival): List<Pair<Double, Double>> = withContext(Dispatchers.IO) {
@@ -626,10 +776,41 @@ object BusStopService {
         jsonStr: String,
         arrival: LiveBusArrival,
         allStops: List<BusStopInfo>,
-        targetStop: BusStopInfo
+        targetStop: BusStopInfo,
+        routeStops: List<BusStopInfo> = emptyList()
     ): List<LiveBusVehicle> {
         val arr = runCatching { JSONArray(jsonStr) }.getOrNull() ?: return emptyList()
         val stopsById = if (allStops.isNotEmpty()) allStops.associateBy { it.stopId } else emptyMap()
+        val routeStopIndexById = if (routeStops.isNotEmpty()) {
+            val map = HashMap<String, Int>(routeStops.size * 2)
+            routeStops.forEachIndexed { idx, s ->
+                map[s.stopId] = idx
+                val bare = s.stopId.removePrefix("1:")
+                if (!map.containsKey(bare)) map[bare] = idx
+            }
+            map
+        } else {
+            emptyMap()
+        }
+        val userStopIdx = if (routeStops.isNotEmpty()) {
+            routeStopIndexById[targetStop.stopId]
+                ?: routeStopIndexById[targetStop.stopId.removePrefix("1:")]
+                ?: run {
+                    val nearest = routeStops.withIndex().minByOrNull { (_, s) ->
+                        AirInterpolator.haversineKm(targetStop.lat, targetStop.lon, s.lat, s.lon) * 1000.0
+                    }
+                    if (nearest != null &&
+                        AirInterpolator.haversineKm(targetStop.lat, targetStop.lon, nearest.value.lat, nearest.value.lon) * 1000.0 <= 160.0
+                    ) {
+                        nearest.index
+                    } else {
+                        -1
+                    }
+                }
+        } else {
+            -1
+        }
+
         val out = ArrayList<LiveBusVehicle>(arr.length())
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -638,10 +819,54 @@ object BusStopService {
             if (!SafeHttpClient.isValidGeoCoord(lat, lon)) continue
             val heading = obj.optInt("heading", 0)
             val nextStopId = if (obj.isNull("nextStopId")) "" else obj.optString("nextStopId").trim()
-            val matchedStop = if (nextStopId.isNotBlank()) {
-                stopsById[nextStopId] ?: stopsById["1:$nextStopId"]
+
+            val vehStopIdx = if (routeStops.isNotEmpty()) {
+                val byId = if (nextStopId.isNotBlank()) {
+                    routeStopIndexById[nextStopId] ?: routeStopIndexById["1:$nextStopId"]
+                } else {
+                    null
+                }
+                byId ?: run {
+                    val nearest = routeStops.withIndex().minByOrNull { (_, s) ->
+                        AirInterpolator.haversineKm(lat, lon, s.lat, s.lon) * 1000.0
+                    }
+                    if (nearest != null &&
+                        AirInterpolator.haversineKm(lat, lon, nearest.value.lat, nearest.value.lon) * 1000.0 <= 220.0
+                    ) {
+                        nearest.index
+                    } else {
+                        -1
+                    }
+                }
+            } else {
+                -1
+            }
+
+            val stopsAway = if (userStopIdx >= 0 && vehStopIdx >= 0) {
+                userStopIdx - vehStopIdx
             } else {
                 null
+            }
+
+            val routeDistanceToStopM = if (stopsAway != null && stopsAway >= 0 && routeStops.isNotEmpty()) {
+                var totalKm = AirInterpolator.haversineKm(
+                    lat, lon, routeStops[vehStopIdx].lat, routeStops[vehStopIdx].lon
+                )
+                for (j in vehStopIdx until userStopIdx) {
+                    totalKm += AirInterpolator.haversineKm(
+                        routeStops[j].lat, routeStops[j].lon,
+                        routeStops[j + 1].lat, routeStops[j + 1].lon
+                    )
+                }
+                (totalKm * 1000.0).roundToInt()
+            } else {
+                null
+            }
+
+            val matchedStop = when {
+                vehStopIdx >= 0 -> routeStops[vehStopIdx]
+                nextStopId.isNotBlank() -> stopsById[nextStopId] ?: stopsById["1:$nextStopId"]
+                else -> null
             }
             val nearestStop = matchedStop ?: allStops.minByOrNull {
                 AirInterpolator.haversineKm(lat, lon, it.lat, it.lon)
@@ -657,11 +882,26 @@ object BusStopService {
                     lon = lon,
                     heading = heading,
                     nearestStopNameKa = stopName,
-                    distanceToUserStopM = distToTargetM
+                    distanceToUserStopM = distToTargetM,
+                    nextStopId = nextStopId,
+                    routeStopIndex = vehStopIdx,
+                    stopsAway = stopsAway,
+                    routeDistanceToStopM = routeDistanceToStopM
                 )
             )
         }
-        return out.sortedBy { it.distanceToUserStopM }
+        return out.sortedWith(
+            compareBy<LiveBusVehicle>(
+                {
+                    when {
+                        it.stopsAway != null && it.stopsAway >= 0 -> 0 // approaching first
+                        it.stopsAway == null -> 1                       // unknown stop index
+                        else -> 2                                       // already passed last
+                    }
+                },
+                { it.routeDistanceToStopM ?: it.distanceToUserStopM }
+            )
+        )
     }
 
     internal fun parseTtcArrivalTimesJson(jsonStr: String): List<LiveBusArrival> {
