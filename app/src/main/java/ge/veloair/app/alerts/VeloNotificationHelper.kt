@@ -30,6 +30,7 @@ import ge.veloair.app.data.ChangeAlert
 import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.UsAqiCalculator
 import ge.veloair.app.data.WeatherApi
 import ge.veloair.app.data.nowGeorgia
 import ge.veloair.app.widget.IhaeriWidgetProvider
@@ -235,29 +236,32 @@ object VeloNotificationHelper {
         }
 
         val pm25 = station?.pollutants?.get(PollutantType.PM25)?.latestValue
+        val usAqiRes = station?.let {
+            UsAqiCalculator.computeForStation(it, weather?.openMeteoUsAqi, weather?.openMeteoPm25)
+        }
         prefs.saveSnapshot(
             tempC = weather?.temperatureC,
             aqiRank = station?.overallLevel?.rank,
             lat = station?.lat ?: lat,
             lon = station?.lon ?: lon,
             stationCode = station?.code ?: lastCode,
-            airScore = station?.cycling?.score,
+            airScore = usAqiRes?.aqi,
             pm25 = pm25
         )
 
-        if (station != null) {
+        if (station != null && usAqiRes != null) {
             val tempPart = weather?.let {
                 "${EmojiHelper.weatherEmoji(it.weatherCode)} ${String.format("%.0f", it.temperatureC)}°C"
             } ?: ""
-            val pmPart = pm25?.let { "PM2.5: ${String.format("%.1f", it)}" } ?: station.overallLevel.shortKa
+            val pmPart = pm25?.let { "PM2.5: ${String.format("%.1f", it)}" } ?: usAqiRes.category.labelKa
             val timePart = nowGeorgia().format(DateTimeFormatter.ofPattern("HH:mm"))
             IhaeriWidgetProvider.saveWidgetSnapshot(
                 context = context,
                 cityKa = station.cityKa,
-                score = station.cycling.score,
-                verdictKa = station.cycling.verdictKa,
-                aqiLabelKa = station.overallLevel.shortKa,
-                aqiColorArgb = station.overallLevel.color.toArgb(),
+                score = usAqiRes.aqi,
+                verdictKa = usAqiRes.category.labelKa,
+                aqiLabelKa = "US AQI • ${usAqiRes.category.labelKa}",
+                aqiColorArgb = usAqiRes.category.badgeBgHex.toInt(),
                 metaKa = listOf(tempPart, pmPart, timePart).filter { it.isNotBlank() }.joinToString(" • "),
                 emoji = EmojiHelper.aqiMoodEmoji(station.overallLevel, isWalking = false)
             )

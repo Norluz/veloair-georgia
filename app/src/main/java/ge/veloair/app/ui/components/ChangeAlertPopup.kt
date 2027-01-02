@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ge.veloair.app.data.AlertSeverity
 import ge.veloair.app.data.ChangeAlert
+import ge.veloair.app.data.UsAqiCalculator
 import ge.veloair.app.ui.theme.VeloColors
 
 @Composable
@@ -40,16 +41,15 @@ fun ChangeAlertPopup(
 ) {
     if (alert == null) return
 
-    val scoreVal = alert.score
-    val accent = when {
-        scoreVal != null && scoreVal >= 65 -> Color(0xFF10B981)
-        scoreVal != null && scoreVal >= 45 -> Color(0xFFD97706)
-        scoreVal != null && scoreVal >= 25 -> Color(0xFFEA580C)
-        scoreVal != null -> Color(0xFFDC2626)
-        alert.severity == AlertSeverity.CRITICAL -> Color(0xFFDC2626)
-        alert.severity == AlertSeverity.WARNING -> Color(0xFFD97706)
+    val aqiVal = alert.score
+    val cat = aqiVal?.let { UsAqiCalculator.categoryForAqi(it) }
+    val bannerColor = cat?.let { Color(it.bannerBgHex) } ?: when (alert.severity) {
+        AlertSeverity.CRITICAL -> Color(0xFFDC2626)
+        AlertSeverity.WARNING -> Color(0xFFD97706)
         else -> VeloColors.AccentTeal
     }
+    val badgeColor = cat?.let { Color(it.badgeBgHex) } ?: bannerColor
+    val onBannerColor = cat?.let { Color(it.onBannerHex) } ?: Color.White
 
     val icon = when {
         alert.id.startsWith("temp") -> Icons.Rounded.Thermostat
@@ -62,73 +62,128 @@ fun ChangeAlertPopup(
         containerColor = VeloColors.Surface,
         titleContentColor = VeloColors.TextPrimary,
         textContentColor = VeloColors.TextSecondary,
-        icon = {
-            if (scoreVal != null) {
-                Text(text = alert.emoji, fontSize = 30.sp)
-            } else {
+        shape = RoundedCornerShape(24.dp),
+        icon = if (aqiVal == null) {
+            {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = accent
+                    tint = bannerColor
                 )
             }
+        } else {
+            null
         },
-        title = {
-            Text(
-                text = alert.titleKa,
-                style = MaterialTheme.typography.headlineSmall
-            )
+        title = if (aqiVal == null) {
+            {
+                Text(
+                    text = alert.titleKa,
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            }
+        } else {
+            null
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                if (scoreVal != null) {
+                if (aqiVal != null && cat != null) {
+                    // Crisp IQAir US AQI Banner
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = accent.copy(alpha = 0.10f),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(18.dp),
+                        color = bannerColor,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = accent
+                                shape = RoundedCornerShape(14.dp),
+                                color = badgeColor
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        text = "$scoreVal",
+                                        text = "$aqiVal",
                                         style = MaterialTheme.typography.headlineMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                        color = onBannerColor
                                     )
-                                    val prev = alert.prevScore
                                     Text(
-                                        text = if (prev != null && prev > 0 && prev != scoreVal) "$prev→$scoreVal" else "/100",
+                                        text = "US AQI",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.9f)
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = onBannerColor.copy(alpha = 0.88f)
                                     )
                                 }
                             }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "${alert.emoji} ${cat.labelKa}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = onBannerColor
+                                )
+                                val prev = alert.prevScore
+                                if (prev != null && prev > 0 && prev != aqiVal) {
+                                    val diff = aqiVal - prev
+                                    val diffLabel = if (diff > 0) "↑ +$diff" else "↓ $diff"
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = onBannerColor.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = "$prev → $aqiVal ($diffLabel)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = onBannerColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "2024 US EPA სტანდარტი",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = onBannerColor.copy(alpha = 0.8f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = VeloColors.SurfaceElevated,
+                        border = BorderStroke(1.dp, VeloColors.Border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             Text(
                                 text = alert.adviceKa,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = VeloColors.TextPrimary,
-                                modifier = Modifier.weight(1f)
+                                fontWeight = FontWeight.Medium,
+                                color = VeloColors.TextPrimary
+                            )
+                            Text(
+                                text = alert.messageKa,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VeloColors.TextMuted
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = alert.messageKa,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VeloColors.TextSecondary
-                    )
                 } else {
                     Text(
                         text = alert.messageKa,
@@ -136,11 +191,19 @@ fun ChangeAlertPopup(
                         color = VeloColors.TextPrimary
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "რეკომენდაცია: ${alert.adviceKa}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = accent
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = bannerColor.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "💡 ${alert.adviceKa}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.TextPrimary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
             }
         },
@@ -148,11 +211,11 @@ fun ChangeAlertPopup(
             Button(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = accent,
-                    contentColor = Color.White
+                    containerColor = badgeColor,
+                    contentColor = onBannerColor
                 )
             ) {
-                Text("გასაგებია", style = MaterialTheme.typography.labelLarge)
+                Text("გასაგებია", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

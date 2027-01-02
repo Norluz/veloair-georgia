@@ -65,8 +65,9 @@ class AirMonitorService : Service() {
                     }
 
                     val statusText = if (station != null) {
-                        val spec = ge.veloair.app.data.WeatherApi.airCategorySpec(station.cycling.score, station.overallLevel)
-                        "${spec.emoji} ${station.cycling.score}/100 (${spec.categoryKa}) • $checkedAt"
+                        val usAqiRes = ge.veloair.app.data.UsAqiCalculator.computeForStation(station)
+                        val spec = ge.veloair.app.data.WeatherApi.usAqiAlertSpec(usAqiRes.aqi)
+                        "${spec.emoji} ${usAqiRes.aqi} US AQI (${usAqiRes.category.labelKa}) • $checkedAt"
                     } else {
                         "მონიტორინგი აქტიურია • შემოწმდა $checkedAt"
                     }

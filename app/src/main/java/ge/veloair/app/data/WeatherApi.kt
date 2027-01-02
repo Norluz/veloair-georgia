@@ -89,6 +89,39 @@ data class ChangeAlert(
 
 object WeatherApi {
 
+    fun usAqiAlertSpec(usAqi: Int): AirPopupSpec = when {
+        usAqi <= 50 -> AirPopupSpec(
+            emoji = "🌿",
+            categoryKa = "კარგი",
+            recommendationKa = "ჰაერი სუფთაა — იდეალურია ველოსიპედით გასვლისა და სეირნობისთვის!",
+            severity = AlertSeverity.INFO
+        )
+        usAqi <= 100 -> AirPopupSpec(
+            emoji = "🌤️",
+            categoryKa = "საშუალო",
+            recommendationKa = "ნორმალური ჰაერია; მგრძნობიარე ადამიანებმა შეამცირონ ხანგრძლივი ინტენსიური დატვირთვა.",
+            severity = AlertSeverity.INFO
+        )
+        usAqi <= 150 -> AirPopupSpec(
+            emoji = "⚠️",
+            categoryKa = "მგრძნობიარეთათვის ცუდი",
+            recommendationKa = "მოერიდეთ გადატვირთულ გამზირებს, აირჩიეთ პარკები ან მშვიდი ტემპი.",
+            severity = AlertSeverity.WARNING
+        )
+        usAqi <= 200 -> AirPopupSpec(
+            emoji = "😷",
+            categoryKa = "არაჯანსაღი",
+            recommendationKa = "შეზღუდეთ გარეთ ვარჯიში და დახურეთ ფანჯრები; აუცილებლობისას გამოიყენეთ ნიღაბი.",
+            severity = AlertSeverity.WARNING
+        )
+        else -> AirPopupSpec(
+            emoji = "🚨",
+            categoryKa = "ძალიან არაჯანსაღი",
+            recommendationKa = "დარჩით შენობაში, დახურეთ ფანჯრები და ჩართეთ ჰაერის გამწმენდი.",
+            severity = AlertSeverity.CRITICAL
+        )
+    }
+
     fun airCategorySpec(score: Int, level: AqiLevel): AirPopupSpec = when {
         level == AqiLevel.VERY_POOR || score in 1..24 -> AirPopupSpec(
             emoji = "🚨🏠",
@@ -389,39 +422,41 @@ object WeatherApi {
         }
 
         if (airAlertsEnabled && station != null) {
+            val usAqiRes = UsAqiCalculator.computeForStation(
+                station = station,
+                fallbackOpenMeteoAqi = weather?.openMeteoUsAqi,
+                fallbackOpenMeteoPm25 = weather?.openMeteoPm25
+            )
+            val curAqi = usAqiRes.aqi
             val curRank = station.overallLevel.rank
-            val curScore = station.cycling.score
             val curPm25 = station.pollutants[PollutantType.PM25]?.latestValue
-            val spec = airCategorySpec(curScore, station.overallLevel)
-            val pmNote = curPm25?.let { " • PM2.5: ${String.format("%.1f", it)}" } ?: ""
+            val spec = usAqiAlertSpec(curAqi)
+            val pmNote = curPm25?.let { " • PM2.5: ${String.format("%.1f", it)} მკგ/მ³" } ?: ""
+            val hasPrev = prevAirScore != null && prevAirScore > 0 && prevAirScore != curAqi
 
             if (sameLocation && prevAqiRank != null && prevAqiRank > 0 && curRank > 0 && curRank != prevAqiRank) {
-                val deltaStr = if (prevAirScore != null && prevAirScore > 0 && curScore > 0 && curScore != prevAirScore) {
-                    " ($prevAirScore → $curScore)"
-                } else {
-                    ""
-                }
+                val deltaStr = if (hasPrev) " ($prevAirScore → $curAqi)" else ""
                 alerts.add(
                     ChangeAlert(
-                        id = "aqi_change_${station.code}_${curRank}_$curScore",
-                        titleKa = "${spec.emoji} $curScore/100 • ${spec.categoryKa}$deltaStr",
-                        messageKa = "${station.displayName()}$pmNote — ${spec.recommendationKa}",
+                        id = "aqi_change_${station.code}_${curRank}_$curAqi",
+                        titleKa = "${spec.emoji} $curAqi US AQI • ${usAqiRes.category.labelKa}$deltaStr",
+                        messageKa = "${station.displayName()}$pmNote",
                         adviceKa = spec.recommendationKa,
                         severity = spec.severity,
-                        score = curScore,
+                        score = curAqi,
                         prevScore = prevAirScore,
                         emoji = spec.emoji
                     )
                 )
-            } else if (sameLocation && prevAirScore != null && prevAirScore > 0 && curScore > 0 && curScore != prevAirScore) {
+            } else if (sameLocation && hasPrev) {
                 alerts.add(
                     ChangeAlert(
-                        id = "aqi_score_${station.code}_$curScore",
-                        titleKa = "${spec.emoji} $curScore/100 • ${spec.categoryKa} ($prevAirScore → $curScore)",
-                        messageKa = "${station.displayName()}$pmNote — ${spec.recommendationKa}",
+                        id = "aqi_score_${station.code}_$curAqi",
+                        titleKa = "${spec.emoji} $curAqi US AQI • ${usAqiRes.category.labelKa} ($prevAirScore → $curAqi)",
+                        messageKa = "${station.displayName()}$pmNote",
                         adviceKa = spec.recommendationKa,
                         severity = spec.severity,
-                        score = curScore,
+                        score = curAqi,
                         prevScore = prevAirScore,
                         emoji = spec.emoji
                     )
@@ -431,25 +466,25 @@ object WeatherApi {
                 val pmEmoji = if (rose) "🌫️" else "✨"
                 alerts.add(
                     ChangeAlert(
-                        id = "pm25_change_${station.code}_${curPm25.toInt()}",
-                        titleKa = "$pmEmoji PM2.5: ${String.format("%.1f", prevPm25)} → ${String.format("%.1f", curPm25)} ($curScore/100)",
-                        messageKa = "${station.displayName()} • ${spec.categoryKa} — ${spec.recommendationKa}",
+                        id = "pm25_change_${station.code}_${curPm25.toInt()}_$curAqi",
+                        titleKa = "$pmEmoji PM2.5: ${String.format("%.1f", prevPm25)} → ${String.format("%.1f", curPm25)} ($curAqi US AQI)",
+                        messageKa = "${station.displayName()} • ${usAqiRes.category.labelKa}",
                         adviceKa = spec.recommendationKa,
                         severity = if (rose) AlertSeverity.WARNING else AlertSeverity.INFO,
-                        score = curScore,
+                        score = curAqi,
                         prevScore = prevAirScore,
                         emoji = spec.emoji
                     )
                 )
-            } else if (curRank >= AqiLevel.POOR.rank) {
+            } else if (curAqi >= 101) {
                 alerts.add(
                     ChangeAlert(
-                        id = "aqi_high_${station.code}_${curRank}_$curScore",
-                        titleKa = "${spec.emoji} $curScore/100 • ${spec.categoryKa}",
-                        messageKa = "${station.displayName()}$pmNote — ${spec.recommendationKa}",
+                        id = "aqi_high_${station.code}_$curAqi",
+                        titleKa = "${spec.emoji} $curAqi US AQI • ${usAqiRes.category.labelKa}",
+                        messageKa = "${station.displayName()}$pmNote",
                         adviceKa = spec.recommendationKa,
                         severity = spec.severity,
-                        score = curScore,
+                        score = curAqi,
                         prevScore = prevAirScore,
                         emoji = spec.emoji
                     )

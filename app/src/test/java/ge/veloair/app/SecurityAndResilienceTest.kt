@@ -275,7 +275,7 @@ class SecurityAndResilienceTest {
         }
 
         val stGood = sampleStation(6.0, AqiLevel.GOOD)
-        val curScore = stGood.cycling.score
+        val curUsAqi = UsAqiCalculator.computeForStation(stGood).aqi
         val scoreAlerts = WeatherApi.detectAlerts(
             weather = null,
             prevTempC = null,
@@ -283,26 +283,29 @@ class SecurityAndResilienceTest {
             prevAqiRank = AqiLevel.GOOD.rank,
             tempAlertsEnabled = true,
             airAlertsEnabled = true,
-            prevAirScore = curScore + 1, // Even a 1-point shift must fire a popup!
+            prevAirScore = curUsAqi + 3, // Any US AQI shift must fire a popup!
             prevPm25 = 6.0,
             sameLocation = true
         )
         assertTrue(scoreAlerts.isNotEmpty())
-        assertEquals(curScore, scoreAlerts.first().score)
-        assertEquals(curScore + 1, scoreAlerts.first().prevScore)
+        assertEquals(curUsAqi, scoreAlerts.first().score)
+        assertEquals(curUsAqi + 3, scoreAlerts.first().prevScore)
+        assertTrue(scoreAlerts.first().titleKa.contains("US AQI"))
         assertTrue(scoreAlerts.first().emoji.isNotBlank())
         assertTrue(scoreAlerts.first().adviceKa.isNotBlank())
 
-        // Verify all 4 requested air categories return distinct labels and emojis
-        val good = WeatherApi.airCategorySpec(85, AqiLevel.GOOD)
-        val normal = WeatherApi.airCategorySpec(55, AqiLevel.MODERATE)
-        val polluted = WeatherApi.airCategorySpec(35, AqiLevel.POOR)
-        val unusable = WeatherApi.airCategorySpec(15, AqiLevel.VERY_POOR)
+        // Verify all US AQI popup category specs return distinct emojis and crisp Georgian labels
+        val good = WeatherApi.usAqiAlertSpec(30)
+        val mod = WeatherApi.usAqiAlertSpec(55)
+        val sens = WeatherApi.usAqiAlertSpec(120)
+        val unhl = WeatherApi.usAqiAlertSpec(170)
+        val vUnhl = WeatherApi.usAqiAlertSpec(250)
         assertTrue(good.categoryKa.contains("კარგი"))
-        assertTrue(normal.categoryKa.contains("ნორმალური"))
-        assertTrue(polluted.categoryKa.contains("დაბინძურებული"))
-        assertTrue(unusable.categoryKa.contains("უვარგისი"))
-        assertEquals(4, setOf(good.emoji, normal.emoji, polluted.emoji, unusable.emoji).size)
+        assertTrue(mod.categoryKa.contains("საშუალო"))
+        assertTrue(sens.categoryKa.contains("მგრძნობიარ"))
+        assertTrue(unhl.categoryKa.contains("არაჯანსაღი"))
+        assertTrue(vUnhl.categoryKa.contains("ძალიან"))
+        assertEquals(5, setOf(good.emoji, mod.emoji, sens.emoji, unhl.emoji, vUnhl.emoji).size)
 
         val pmAlerts = WeatherApi.detectAlerts(
             weather = null,
@@ -478,10 +481,39 @@ class SecurityAndResilienceTest {
         assertFalse(arrivals[1].realtime)
         assertEquals(6, arrivals[1].arrivalMinutes)
 
-        assertEquals("ახლა", BusStopService.formatLiveCountdownKa(1, elapsedSeconds = 50, isRealtime = true))
+        assertEquals("ახლა", BusStopService.formatLiveCountdownKa(1, elapsedSeconds = 52, isRealtime = true))
         assertEquals("45 წმ", BusStopService.formatLiveCountdownKa(1, elapsedSeconds = 15, isRealtime = true))
         assertEquals("2 წთ 30 წმ", BusStopService.formatLiveCountdownKa(3, elapsedSeconds = 30, isRealtime = true))
-        assertEquals("13 წთ", BusStopService.formatLiveCountdownKa(13, elapsedSeconds = 0, isRealtime = true))
+        assertEquals("13 წთ 00 წმ", BusStopService.formatLiveCountdownKa(13, elapsedSeconds = 0, isRealtime = true))
+        assertEquals("14 წთ 48 წმ", BusStopService.formatLiveCountdownKa(15, elapsedSeconds = 12, isRealtime = true))
         assertEquals("~18 წთ", BusStopService.formatLiveCountdownKa(18, elapsedSeconds = 10, isRealtime = false))
+
+        // Verify routes & live vehicle positions parsing + home departure planner
+        val routesJson = """
+            [
+              {"id":"1:R97674","shortName":"304","longName":"გლდანი - უნივერსიტეტი","color":"00B38B","mode":"BUS"},
+              {"id":"1:minibus_531","shortName":"531","longName":"თბილისი მოლი","color":"0033B4","mode":"BUS"}
+            ]
+        """.trimIndent()
+        val routes = BusStopService.parseTtcRoutesJson(routesJson)
+        assertEquals(2, routes.size)
+        assertFalse(routes[0].isMinibus)
+        assertTrue(routes[1].isMinibus)
+
+        val positionsJson = """
+            [
+              {"lat":41.7250,"lon":44.7490,"heading":90,"nextStopId":"1:996"}
+            ]
+        """.trimIndent()
+        val targetStop = stops[0].copy(lat = 41.7240, lon = 44.7480)
+        val vehicles = BusStopService.parseTtcPositionsJson(positionsJson, arrivals[0], stops, targetStop)
+        assertEquals(1, vehicles.size)
+        assertEquals("ანა ანტონოვსკაიას ქუჩა", vehicles[0].nearestStopNameKa)
+        assertTrue(vehicles[0].distanceToUserStopM in 50..300)
+
+        val leaveNow = BusStopService.formatHomeDepartureAdviceKa(remainingSec = 120L, walkDistanceM = 200)
+        assertTrue(leaveNow.contains("ახლავე"))
+        val leaveSoon = BusStopService.formatHomeDepartureAdviceKa(remainingSec = 600L, walkDistanceM = 200)
+        assertTrue(leaveSoon.contains("გადით"))
     }
 }

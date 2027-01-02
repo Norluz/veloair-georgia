@@ -31,6 +31,7 @@ import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.PreferredActivity
 import ge.veloair.app.data.SensitivityProfile
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.UsAqiCalculator
 import ge.veloair.app.data.UserContextMode
 import ge.veloair.app.data.UserProfile
 import ge.veloair.app.data.UserProfileStore
@@ -434,13 +435,18 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val pm25Now = station.pollutants[PollutantType.PM25]?.latestValue
+            val usAqiRes = UsAqiCalculator.computeForStation(
+                station = station,
+                fallbackOpenMeteoAqi = weather?.openMeteoUsAqi,
+                fallbackOpenMeteoPm25 = weather?.openMeteoPm25
+            )
             alertPrefs.saveSnapshot(
                 tempC = weather?.temperatureC,
                 aqiRank = station.overallLevel.rank,
                 lat = station.lat,
                 lon = station.lon,
                 stationCode = station.code,
-                airScore = station.cycling.score,
+                airScore = usAqiRes.aqi,
                 pm25 = pm25Now
             )
 
@@ -452,20 +458,20 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 localActivity = _uiState.value.liveUserActivity
             )
 
-            // Sync Android Home Screen Widget immediately
+            // Sync Android Home Screen Widget immediately with official 2024 US AQI
             val pm25 = station.pollutants[PollutantType.PM25]?.latestValue
             val tempPart = weather?.let {
                 "${EmojiHelper.weatherEmoji(it.weatherCode)} ${String.format("%.0f", it.temperatureC)}°C"
             } ?: ""
-            val pmPart = pm25?.let { "PM2.5: ${String.format("%.1f", it)}" } ?: station.overallLevel.shortKa
+            val pmPart = pm25?.let { "PM2.5: ${String.format("%.1f", it)}" } ?: usAqiRes.category.labelKa
             val timePart = nowGeorgia().format(DateTimeFormatter.ofPattern("HH:mm"))
             IhaeriWidgetProvider.saveWidgetSnapshot(
                 context = getApplication(),
                 cityKa = station.cityKa,
-                score = station.cycling.score,
-                verdictKa = station.cycling.verdictKa,
-                aqiLabelKa = station.overallLevel.shortKa,
-                aqiColorArgb = station.overallLevel.color.toArgb(),
+                score = usAqiRes.aqi,
+                verdictKa = usAqiRes.category.labelKa,
+                aqiLabelKa = "US AQI • ${usAqiRes.category.labelKa}",
+                aqiColorArgb = usAqiRes.category.badgeBgHex.toInt(),
                 metaKa = listOf(tempPart, pmPart, timePart).filter { it.isNotBlank() }.joinToString(" • "),
                 emoji = EmojiHelper.aqiMoodEmoji(station.overallLevel, _uiState.value.activityMode == ActivityMode.WALKING)
             )
@@ -541,17 +547,21 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun triggerTestAlertPopup() {
         val st = _uiState.value.selectedStation
-        val score = st?.cycling?.score?.takeIf { it > 0 } ?: 85
-        val level = st?.overallLevel ?: ge.veloair.app.data.AqiLevel.GOOD
-        val spec = WeatherApi.airCategorySpec(score, level)
-        val prev = (score - 3).coerceAtLeast(5)
+        val weather = _uiState.value.weather
+        val usAqiRes = st?.let {
+            UsAqiCalculator.computeForStation(it, weather?.openMeteoUsAqi, weather?.openMeteoPm25)
+        }
+        val aqi = usAqiRes?.aqi?.takeIf { it > 0 } ?: 55
+        val cat = UsAqiCalculator.categoryForAqi(aqi)
+        val spec = WeatherApi.usAqiAlertSpec(aqi)
+        val prev = (aqi - 4).coerceAtLeast(1)
         val testAlert = ChangeAlert(
             id = "test_${System.currentTimeMillis()}",
-            titleKa = "${spec.emoji} $score/100 • ${spec.categoryKa} ($prev → $score)",
-            messageKa = "${st?.displayName() ?: "თბილისი"} — ხმა: ${_uiState.value.alertSettings.soundPreset.emoji} ${_uiState.value.alertSettings.soundPreset.labelKa}",
+            titleKa = "${spec.emoji} $aqi US AQI • ${cat.labelKa} ($prev → $aqi)",
+            messageKa = "${st?.displayName() ?: "თბილისი"} • ხმა: ${_uiState.value.alertSettings.soundPreset.emoji} ${_uiState.value.alertSettings.soundPreset.labelKa}",
             adviceKa = spec.recommendationKa,
             severity = spec.severity,
-            score = score,
+            score = aqi,
             prevScore = prev,
             emoji = spec.emoji
         )

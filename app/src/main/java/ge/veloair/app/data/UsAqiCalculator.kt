@@ -188,8 +188,8 @@ object UsAqiCalculator {
         PollutantType.CO -> coToUsAqi(value)
     }
 
-    fun computeForStation(
-        station: StationData,
+    fun computeForPollutants(
+        pollutants: Map<PollutantType, PollutantReading>,
         fallbackOpenMeteoAqi: Int? = null,
         fallbackOpenMeteoPm25: Double? = null
     ): UsAqiResult {
@@ -197,7 +197,7 @@ object UsAqiCalculator {
         var mainType: PollutantType? = null
         var mainVal: Double? = null
 
-        for ((pType, reading) in station.pollutants) {
+        for ((pType, reading) in pollutants) {
             val v = reading.latestValue ?: continue
             if (!v.isFinite() || v < 0.0) continue
             val subAqi = pollutantToUsAqi(pType, v)
@@ -209,7 +209,7 @@ object UsAqiCalculator {
         }
 
         // If the official station lacks PM2.5 or Open-Meteo satellite/model sees a higher PM2.5 AQI, blend cleanly
-        val hasPm25 = station.pollutants[PollutantType.PM25]?.latestValue != null
+        val hasPm25 = pollutants[PollutantType.PM25]?.latestValue != null
         if (!hasPm25 && fallbackOpenMeteoAqi != null && fallbackOpenMeteoAqi > maxAqi) {
             maxAqi = fallbackOpenMeteoAqi
             if (fallbackOpenMeteoPm25 != null) {
@@ -226,4 +226,10 @@ object UsAqiCalculator {
             mainValue = mainVal
         )
     }
+
+    fun computeForStation(
+        station: StationData,
+        fallbackOpenMeteoAqi: Int? = null,
+        fallbackOpenMeteoPm25: Double? = null
+    ): UsAqiResult = computeForPollutants(station.pollutants, fallbackOpenMeteoAqi, fallbackOpenMeteoPm25)
 }
