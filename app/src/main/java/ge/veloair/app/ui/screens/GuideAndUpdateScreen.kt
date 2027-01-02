@@ -357,36 +357,88 @@ fun GuideAndUpdateScreen(
                         }
                     }
 
+                    val isUnrestricted = VeloNotificationHelper.isIgnoringBatteryOptimizations(context)
                     val monitorActive = alertSettings.popupsEnabled && hasNotifPerm
+                    val bgLastCheckStr = remember(monitorActive, isUnrestricted) {
+                        val ts = ge.veloair.app.data.AlertPreferences(context).getLastBackgroundCheckMs()
+                        if (ts > 0L) {
+                            java.time.Instant.ofEpochMilli(ts)
+                                .atZone(java.time.ZoneId.of("Asia/Tbilisi"))
+                                .format(DateTimeFormatter.ofPattern("HH:mm"))
+                        } else {
+                            ""
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (monitorActive) Color(0xFF10B981).copy(alpha = 0.12f) else VeloColors.SurfaceElevated,
+                        color = when {
+                            monitorActive && isUnrestricted -> Color(0xFF10B981).copy(alpha = 0.12f)
+                            monitorActive -> Color(0xFFF59E0B).copy(alpha = 0.14f)
+                            else -> VeloColors.SurfaceElevated
+                        },
                         border = BorderStroke(
                             1.dp,
-                            if (monitorActive) Color(0xFF10B981).copy(alpha = 0.4f) else VeloColors.Border
+                            when {
+                                monitorActive && isUnrestricted -> Color(0xFF10B981).copy(alpha = 0.4f)
+                                monitorActive -> Color(0xFFF59E0B).copy(alpha = 0.5f)
+                                else -> VeloColors.Border
+                            }
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(if (monitorActive) Color(0xFF10B981) else VeloColors.TextMuted)
-                            )
-                            Text(
-                                text = if (monitorActive) {
-                                    "ფონური შემოწმება აქტიურია (მუდმივი ბანერის გარეშე) — შეტყობინება მოვა მხოლოდ ჰაერის ან ტემპერატურის ცვლილებისას"
-                                } else {
-                                    "შეტყობინებები გამორთულია"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (monitorActive) Color(0xFF047857) else VeloColors.TextSecondary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                monitorActive && isUnrestricted -> Color(0xFF10B981)
+                                                monitorActive -> Color(0xFFF59E0B)
+                                                else -> VeloColors.TextMuted
+                                            }
+                                        )
+                                )
+                                Text(
+                                    text = when {
+                                        monitorActive && isUnrestricted ->
+                                            "✅ ფონური შემოწმება შეუზღუდავია (ყოველ 5 წთ • ჩუმი ბანერის გარეშე)" +
+                                                if (bgLastCheckStr.isNotBlank()) " • ბოლო: $bgLastCheckStr" else ""
+                                        monitorActive ->
+                                            "⚠️ OnePlus/Android ბატარეის რეჟიმი ბლოკავს ფონურ შეტყობინებებს — მოხსენით შეზღუდვა 24/7 მიღებისთვის"
+                                        else ->
+                                            "შეტყობინებები გამორთულია"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        monitorActive && isUnrestricted -> Color(0xFF047857)
+                                        monitorActive -> Color(0xFFB45309)
+                                        else -> VeloColors.TextSecondary
+                                    }
+                                )
+                            }
+                            if (monitorActive && !isUnrestricted) {
+                                Button(
+                                    onClick = { VeloNotificationHelper.requestIgnoreBatteryOptimizations(context) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFD97706),
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    Text(
+                                        text = "⚡ ჩართე ფონური მუშაობა (შეზღუდვის მოხსნა)",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -396,7 +448,7 @@ fun GuideAndUpdateScreen(
                         onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(popupsEnabled = it)) }
                     )
                     AlertSwitchRow(
-                        title = "ტემპერატურის ცვლილება (±1.5°C)",
+                        title = "ტემპერატურის და ამინდის ცვლილება (±1.5°C / ნალექი)",
                         checked = alertSettings.tempAlertsEnabled,
                         enabled = alertSettings.popupsEnabled,
                         onCheckedChange = { onUpdateAlertSettings(alertSettings.copy(tempAlertsEnabled = it)) }

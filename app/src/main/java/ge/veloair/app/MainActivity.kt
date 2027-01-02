@@ -188,6 +188,12 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
         }
         if (toRequest.isNotEmpty()) {
             multiPermissionLauncher.launch(toRequest.toTypedArray())
+        } else if (VeloNotificationHelper.hasNotificationPermission(context) &&
+            !VeloNotificationHelper.isIgnoringBatteryOptimizations(context) &&
+            vm.shouldAutoPromptBatteryOpt()
+        ) {
+            vm.markBatteryOptPrompted()
+            VeloNotificationHelper.requestIgnoreBatteryOptimizations(context)
         }
     }
 

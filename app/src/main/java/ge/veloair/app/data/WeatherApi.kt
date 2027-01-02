@@ -346,6 +346,9 @@ object WeatherApi {
         }.getOrNull()
     }
 
+    fun isPrecipitationWeatherCode(code: Int): Boolean =
+        code in 51..67 || code in 71..77 || code in 80..99
+
     fun detectAlerts(
         weather: WeatherSnapshot?,
         prevTempC: Double?,
@@ -355,7 +358,8 @@ object WeatherApi {
         airAlertsEnabled: Boolean,
         prevAirScore: Int? = null,
         prevPm25: Double? = null,
-        sameLocation: Boolean = true
+        sameLocation: Boolean = true,
+        prevWeatherCode: Int? = null
     ): List<ChangeAlert> {
         val alerts = mutableListOf<ChangeAlert>()
 
@@ -376,6 +380,21 @@ object WeatherApi {
                         },
                         severity = if (abs(diff) >= 4.0) AlertSeverity.CRITICAL else AlertSeverity.WARNING,
                         emoji = if (isDrop) "🥶" else "🌡️"
+                    )
+                )
+            }
+            if (prevWeatherCode != null &&
+                !isPrecipitationWeatherCode(prevWeatherCode) &&
+                isPrecipitationWeatherCode(weather.weatherCode)
+            ) {
+                alerts.add(
+                    ChangeAlert(
+                        id = "weather_change_precip",
+                        titleKa = "${EmojiHelper.weatherEmoji(weather.weatherCode)} ამინდი შეიცვალა: ${weather.conditionKa}",
+                        messageKa = "ახლა ${String.format("%.1f", weather.temperatureC)}°C-ია (${weather.conditionKa}).",
+                        adviceKa = "ველოთი ან ფეხით გასვლისას გაითვალისწინეთ ნალექი და სველი გზა.",
+                        severity = AlertSeverity.INFO,
+                        emoji = EmojiHelper.weatherEmoji(weather.weatherCode)
                     )
                 )
             }

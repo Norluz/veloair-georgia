@@ -223,6 +223,12 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         startAutoRefreshLoop()
     }
 
+    fun shouldAutoPromptBatteryOpt(): Boolean = !alertPrefs.hasRequestedBatteryOpt()
+
+    fun markBatteryOptPrompted() {
+        alertPrefs.markBatteryOptRequested()
+    }
+
     fun syncBackgroundMonitor(context: Context) {
         // Always stop the permanent silent foreground status notification;
         // rely on silent WorkManager + foreground 30s checks so notifications appear ONLY on air/temp changes!
@@ -426,7 +432,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                     airAlertsEnabled = settings.airAlertsEnabled,
                     prevAirScore = prevScore,
                     prevPm25 = prevPm25,
-                    sameLocation = sameLocation
+                    sameLocation = sameLocation,
+                    prevWeatherCode = alertPrefs.getLastWeatherCode()
                 )
             } else {
                 emptyList()
@@ -451,7 +458,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 lon = station.lon,
                 stationCode = station.code,
                 airScore = usAqiRes.aqi,
-                pm25 = pm25Now
+                pm25 = pm25Now,
+                weatherCode = weather?.weatherCode
             )
 
             val crowd = LiveCrowdRadar.fetchLiveCountsForCity(

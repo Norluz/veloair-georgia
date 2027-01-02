@@ -61,6 +61,23 @@ class AlertPreferences(context: Context) {
 
     fun getLastStationCode(): String? = prefs.getString(KEY_LAST_STATION, null)
 
+    fun getLastWeatherCode(): Int? {
+        if (!prefs.contains(KEY_LAST_WEATHER_CODE)) return null
+        return prefs.getInt(KEY_LAST_WEATHER_CODE, -1).takeIf { it >= 0 }
+    }
+
+    fun getLastBackgroundCheckMs(): Long = prefs.getLong(KEY_LAST_BG_CHECK_MS, 0L)
+
+    fun markBackgroundCheckNow() {
+        prefs.edit().putLong(KEY_LAST_BG_CHECK_MS, System.currentTimeMillis()).apply()
+    }
+
+    fun hasRequestedBatteryOpt(): Boolean = prefs.getBoolean(KEY_BATTERY_OPT_PROMPTED, false)
+
+    fun markBatteryOptRequested() {
+        prefs.edit().putBoolean(KEY_BATTERY_OPT_PROMPTED, true).apply()
+    }
+
     fun getSelectedCity(): String = prefs.getString(KEY_SELECTED_CITY, "თბილისი") ?: "თბილისი"
 
     fun saveSelectedCity(cityKa: String) {
@@ -80,13 +97,15 @@ class AlertPreferences(context: Context) {
         lon: Double?,
         stationCode: String?,
         airScore: Int? = null,
-        pm25: Double? = null
+        pm25: Double? = null,
+        weatherCode: Int? = null
     ) {
         val editor = prefs.edit()
         if (tempC != null) editor.putFloat(KEY_LAST_TEMP, tempC.toFloat())
         if (aqiRank != null && aqiRank > 0) editor.putInt(KEY_LAST_AQI, aqiRank)
         if (airScore != null && airScore > 0) editor.putInt(KEY_LAST_SCORE, airScore)
         if (pm25 != null && pm25.isFinite()) editor.putFloat(KEY_LAST_PM25, pm25.toFloat())
+        if (weatherCode != null && weatherCode >= 0) editor.putInt(KEY_LAST_WEATHER_CODE, weatherCode)
         if (lat != null && lon != null) {
             editor.putFloat(KEY_LAST_LAT, lat.toFloat())
             editor.putFloat(KEY_LAST_LON, lon.toFloat())
@@ -155,6 +174,9 @@ class AlertPreferences(context: Context) {
         private const val KEY_LAST_LAT = "last_lat"
         private const val KEY_LAST_LON = "last_lon"
         private const val KEY_LAST_STATION = "last_station_code"
+        private const val KEY_LAST_WEATHER_CODE = "last_weather_code"
+        private const val KEY_LAST_BG_CHECK_MS = "last_bg_check_ms"
+        private const val KEY_BATTERY_OPT_PROMPTED = "battery_opt_prompted"
         private const val KEY_LAST_ALERT_ID = "last_alert_id"
         private const val KEY_LAST_ALERT_TS = "last_alert_ts"
         private const val KEY_BUCKET_ID_PREFIX = "alert_id_"
@@ -169,6 +191,7 @@ class AlertPreferences(context: Context) {
             alertId.startsWith("temp_live_") -> "temp_live"
             alertId.startsWith("wind_") -> "wind_high"
             alertId.startsWith("rain_") -> "rain_forecast"
+            alertId.startsWith("weather_change_") -> "weather_change"
             alertId.startsWith("aqi_high_") -> "aqi_high"
             alertId.startsWith("aqi_change_") ||
                 alertId.startsWith("aqi_score_") ||
@@ -187,7 +210,7 @@ class AlertPreferences(context: Context) {
             val bucket = alertBucketFor(alertId)
             val cooldownMs = when {
                 bucket.startsWith("temp_forecast") -> 4L * 60L * 60L * 1000L // 4 hours
-                bucket == "wind_high" || bucket == "rain_forecast" -> 3L * 60L * 60L * 1000L // 3 hours
+                bucket == "wind_high" || bucket == "rain_forecast" || bucket == "weather_change" -> 3L * 60L * 60L * 1000L // 3 hours
                 bucket == "aqi_high" -> 2L * 60L * 60L * 1000L // 2 hours
                 bucket == "temp_live" -> 60L * 60L * 1000L // 60 minutes
                 bucket == "air_change" -> {

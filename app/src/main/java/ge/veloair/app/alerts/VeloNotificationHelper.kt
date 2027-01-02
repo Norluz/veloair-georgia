@@ -1,6 +1,7 @@
 package ge.veloair.app.alerts
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,7 +9,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
@@ -41,7 +45,10 @@ object VeloNotificationHelper {
 
     const val CHANNEL_ID = "ihaeri_live_alerts_v2"
     const val MONITOR_CHANNEL_ID = "ihaeri_monitor_status"
+    const val ACTION_BG_AIR_CHECK = "ge.veloair.app.ACTION_BG_AIR_CHECK"
     private const val WORK_NAME = "veloair_hourly_monitor"
+    private const val BG_ALARM_REQ_CODE = 9007
+    private const val BG_ALARM_INTERVAL_MS = 5L * 60L * 1000L // 5 minutes Doze-safe chain
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -140,11 +147,74 @@ object VeloNotificationHelper {
         }
     }
 
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        } else {
+            true
+        }
+    }
+
+    fun requestIgnoreBatteryOptimizations(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }.onFailure {
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(fallback) }
+        }
+    }
+
+    fun scheduleNextBackgroundAlarm(context: Context) {
+        val appCtx = context.applicationContext
+        val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(appCtx, BackgroundCheckReceiver::class.java).apply {
+            action = ACTION_BG_AIR_CHECK
+        }
+        val pi = PendingIntent.getBroadcast(
+            appCtx,
+            BG_ALARM_REQ_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val triggerAt = SystemClock.elapsedRealtime() + BG_ALARM_INTERVAL_MS
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            }
+        }
+    }
+
+    fun cancelBackgroundAlarm(context: Context) {
+        val appCtx = context.applicationContext
+        val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(appCtx, BackgroundCheckReceiver::class.java).apply {
+            action = ACTION_BG_AIR_CHECK
+        }
+        val pi = PendingIntent.getBroadcast(
+            appCtx,
+            BG_ALARM_REQ_CODE,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        runCatching { am.cancel(pi) }
+        pi.cancel()
+    }
+
     /**
-     * Battery-friendly periodic background monitoring (15-min Android WorkManager minimum)
-     * backing up the live foreground AirMonitorService.
+     * Silent background monitoring combining a 5-min Doze-safe AlarmManager chain
+     * with a 15-min WorkManager watchdog (KEEP policy so opening the app never resets it!).
+     * Zero permanent status-bar notification.
      */
     fun schedulePeriodicChecks(context: Context) {
+        val appCtx = context.applicationContext
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
@@ -153,15 +223,17 @@ object VeloNotificationHelper {
             .setConstraints(constraints)
             .build()
 
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+        WorkManager.getInstance(appCtx).enqueueUniquePeriodicWork(
             WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
+            ExistingPeriodicWorkPolicy.KEEP,
             request
         )
+        scheduleNextBackgroundAlarm(appCtx)
     }
 
     fun cancelPeriodicChecks(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        cancelBackgroundAlarm(context)
     }
 
     suspend fun runSingleMonitorCheck(context: Context, playSound: Boolean): Pair<ChangeAlert?, StationData?> {
@@ -174,6 +246,7 @@ object VeloNotificationHelper {
         val prevAqi = prefs.getLastAqiRank()
         val prevScore = prefs.getLastAirScore()
         val prevPm25 = prefs.getLastPm25()
+        val prevWeatherCode = prefs.getLastWeatherCode()
         val lastCode = prefs.getLastStationCode()
 
         val stations = runCatching { AirGovApi().fetchAllStations48h() }.getOrDefault(emptyList())
@@ -219,7 +292,8 @@ object VeloNotificationHelper {
             airAlertsEnabled = settings.airAlertsEnabled,
             prevAirScore = prevScore,
             prevPm25 = prevPm25,
-            sameLocation = sameLocation
+            sameLocation = sameLocation,
+            prevWeatherCode = prevWeatherCode
         )
 
         val topAlert = alerts.firstOrNull { prefs.tryAcquireAlertSlot(it.id) }
@@ -241,8 +315,10 @@ object VeloNotificationHelper {
             lon = station?.lon ?: lon,
             stationCode = station?.code ?: lastCode,
             airScore = usAqiRes?.aqi,
-            pm25 = pm25
+            pm25 = pm25,
+            weatherCode = weather?.weatherCode
         )
+        prefs.markBackgroundCheckNow()
 
         if (station != null && usAqiRes != null) {
             val tempPart = weather?.let {
@@ -274,6 +350,11 @@ class AirWeatherCheckWorker(
 
     override suspend fun doWork(): Result {
         VeloNotificationHelper.runSingleMonitorCheck(applicationContext, playSound = true)
+        val prefs = AlertPreferences(applicationContext)
+        if (prefs.loadSettings().popupsEnabled && VeloNotificationHelper.hasNotificationPermission(applicationContext)) {
+            // Self-healing watchdog: re-arm 5-min Doze-safe alarm chain
+            VeloNotificationHelper.scheduleNextBackgroundAlarm(applicationContext)
+        }
         return Result.success()
     }
 }

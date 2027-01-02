@@ -797,9 +797,44 @@ class SecurityAndResilienceTest {
             airAlertsEnabled = true,
             prevAirScore = curAqi,
             prevPm25 = 45.0,
-            sameLocation = true
+            sameLocation = true,
+            prevWeatherCode = 63
         )
         assertEquals(1, tempDrop.size)
         assertTrue(tempDrop.first().id.startsWith("temp_live_"))
+
+        // Unchanged rain (63 -> 63) -> MUST return empty
+        val sameRain = WeatherApi.detectAlerts(
+            weather = noisyUnchangedWeather.copy(weatherCode = 63),
+            prevTempC = 10.4,
+            station = highStaticStation,
+            prevAqiRank = AqiLevel.POOR.rank,
+            tempAlertsEnabled = true,
+            airAlertsEnabled = true,
+            prevAirScore = curAqi,
+            prevPm25 = 45.0,
+            sameLocation = true,
+            prevWeatherCode = 63
+        )
+        assertTrue(sameRain.isEmpty())
+
+        // Genuine dry -> rain transition (1 -> 63) -> MUST fire weather_change_precip (3h cooldown)
+        val startedRaining = WeatherApi.detectAlerts(
+            weather = noisyUnchangedWeather.copy(weatherCode = 63),
+            prevTempC = 10.4,
+            station = highStaticStation,
+            prevAqiRank = AqiLevel.POOR.rank,
+            tempAlertsEnabled = true,
+            airAlertsEnabled = true,
+            prevAirScore = curAqi,
+            prevPm25 = 45.0,
+            sameLocation = true,
+            prevWeatherCode = 1
+        )
+        assertEquals(1, startedRaining.size)
+        assertEquals("weather_change_precip", startedRaining.first().id)
+        val now = 1_700_000_000_000L
+        assertTrue(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("weather_change_precip", "weather_change_precip", now - 60L * 60L * 1000L, now))
+        assertFalse(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("weather_change_precip", "weather_change_precip", now - 4L * 60L * 60L * 1000L, now))
     }
 }
