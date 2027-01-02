@@ -2,9 +2,12 @@ package ge.veloair.app.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -180,10 +183,21 @@ private const val BUS_STOPS_SOURCE_ID = "ihaeri-bus-src"
 private const val BUS_STOPS_LAYER_ID = "ihaeri-bus-layer"
 
 private const val BUS_ROUTE_SOURCE_ID = "ihaeri-bus-route-src"
+private const val BUS_ROUTE_GLOW_LAYER_ID = "ihaeri-bus-route-glow"
+private const val BUS_ROUTE_CASING_LAYER_ID = "ihaeri-bus-route-casing"
 private const val BUS_ROUTE_LAYER_ID = "ihaeri-bus-route-layer"
+private const val BUS_ROUTE_ARROWS_LAYER_ID = "ihaeri-bus-route-arrows"
+
+private const val BUS_ROUTE_DEST_SOURCE_ID = "ihaeri-bus-route-dest-src"
+private const val BUS_ROUTE_DEST_LAYER_ID = "ihaeri-bus-route-dest-layer"
 
 private const val LIVE_BUS_SOURCE_ID = "ihaeri-live-bus-src"
+private const val LIVE_BUS_DIR_LAYER_ID = "ihaeri-live-bus-dir-layer"
 private const val LIVE_BUS_LAYER_ID = "ihaeri-live-bus-layer"
+
+private const val BUS_ROUTE_ARROW_ICON_ID = "ihaeri-route-chevron"
+private const val LIVE_BUS_DIR_BUS_ICON_ID = "ihaeri-live-dir-bus"
+private const val LIVE_BUS_DIR_MINI_ICON_ID = "ihaeri-live-dir-mini"
 
 private const val STATIONS_SOURCE_ID = "ihaeri-stations-src"
 private const val STATIONS_LAYER_ID = "ihaeri-stations-layer"
@@ -317,18 +331,67 @@ private fun ensureOverlaySourcesAndLayers(style: Style) {
         )
     }
 
-    // Tracked TTC bus route polyline (colored to match bus #00B38B or minibus #0033B4)
+    // Tracked TTC bus route — bold 4-layer highlighted path with outer glow, crisp white casing & directional chevrons
     if (style.getSource(BUS_ROUTE_SOURCE_ID) == null) {
         style.addSource(GeoJsonSource(BUS_ROUTE_SOURCE_ID))
+    }
+    if (style.getLayer(BUS_ROUTE_GLOW_LAYER_ID) == null) {
+        style.addLayer(
+            LineLayer(BUS_ROUTE_GLOW_LAYER_ID, BUS_ROUTE_SOURCE_ID).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineWidth(14f),
+                PropertyFactory.lineOpacity(0.24f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+    }
+    if (style.getLayer(BUS_ROUTE_CASING_LAYER_ID) == null) {
+        style.addLayer(
+            LineLayer(BUS_ROUTE_CASING_LAYER_ID, BUS_ROUTE_SOURCE_ID).withProperties(
+                PropertyFactory.lineColor(android.graphics.Color.WHITE),
+                PropertyFactory.lineWidth(10f),
+                PropertyFactory.lineOpacity(0.96f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
     }
     if (style.getLayer(BUS_ROUTE_LAYER_ID) == null) {
         style.addLayer(
             LineLayer(BUS_ROUTE_LAYER_ID, BUS_ROUTE_SOURCE_ID).withProperties(
                 PropertyFactory.lineColor(Expression.get("color")),
-                PropertyFactory.lineWidth(5.5f),
-                PropertyFactory.lineOpacity(0.70f),
+                PropertyFactory.lineWidth(6.5f),
+                PropertyFactory.lineOpacity(1.0f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+    }
+    if (style.getLayer(BUS_ROUTE_ARROWS_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(BUS_ROUTE_ARROWS_LAYER_ID, BUS_ROUTE_SOURCE_ID).withProperties(
+                PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
+                PropertyFactory.symbolSpacing(64f),
+                PropertyFactory.iconImage(BUS_ROUTE_ARROW_ICON_ID),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
+    // Tracked bus route destination pill marker at final polyline point
+    if (style.getSource(BUS_ROUTE_DEST_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(BUS_ROUTE_DEST_SOURCE_ID))
+    }
+    if (style.getLayer(BUS_ROUTE_DEST_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(BUS_ROUTE_DEST_LAYER_ID, BUS_ROUTE_DEST_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
             )
         )
     }
@@ -432,9 +495,21 @@ private fun ensureOverlaySourcesAndLayers(style: Style) {
         )
     }
 
-    // Live moving bus/minibus GPS markers (VERY TOP layer on the map, precision bottom-anchored)
+    // Live moving bus/minibus GPS markers (VERY TOP layer on the map, directional heading radar below capsule pin)
     if (style.getSource(LIVE_BUS_SOURCE_ID) == null) {
         style.addSource(GeoJsonSource(LIVE_BUS_SOURCE_ID))
+    }
+    if (style.getLayer(LIVE_BUS_DIR_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(LIVE_BUS_DIR_LAYER_ID, LIVE_BUS_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("dirIconId")),
+                PropertyFactory.iconRotate(Expression.get("heading")),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
     }
     if (style.getLayer(LIVE_BUS_LAYER_ID) == null) {
         style.addLayer(
@@ -460,6 +535,7 @@ private fun syncMapOverlays(
     liveTrackedVehicles: List<LiveBusVehicle>,
     trackedRoutePolyline: List<Pair<Double, Double>>,
     trackedRouteColorHex: Long?,
+    trackedDestinationKa: String?,
     selectedStopId: String?,
     currentZoom: Double,
     weather: WeatherSnapshot?,
@@ -693,8 +769,12 @@ private fun syncMapOverlays(
     style.getSourceAs<GeoJsonSource>(CUSTOM_SOURCE_ID)
         ?.setGeoJson(FeatureCollection.fromFeatures(customFeatures))
 
-    // 6b. Tracked TTC bus route polyline
+    // 6b. Tracked TTC bus route highlighted polyline + directional chevrons + destination pill
+    if (style.getImage(BUS_ROUTE_ARROW_ICON_ID) == null) {
+        style.addImage(BUS_ROUTE_ARROW_ICON_ID, createRouteChevronBitmap(context))
+    }
     val busRouteFeatures = mutableListOf<Feature>()
+    val busDestFeatures = mutableListOf<Feature>()
     if (!isNavigating && trackedRoutePolyline.size >= 2 && trackedRouteColorHex != null) {
         val pts = trackedRoutePolyline.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
         val hexStr = String.format("#%06X", trackedRouteColorHex and 0xFFFFFFL)
@@ -703,15 +783,45 @@ private fun syncMapOverlays(
                 addStringProperty("color", hexStr)
             }
         )
+        if (!trackedDestinationKa.isNullOrBlank()) {
+            val endPt = trackedRoutePolyline.last()
+            val cleanDest = trackedDestinationKa.trim().take(20)
+            val destIconId = "bus_dest_${trackedRouteColorHex}_${cleanDest.hashCode()}"
+            if (style.getImage(destIconId) == null) {
+                style.addImage(
+                    destIconId,
+                    createBadgeMarkerBitmap(
+                        context = context,
+                        fillColor = trackedRouteColorHex.toInt(),
+                        borderColor = android.graphics.Color.WHITE,
+                        textColor = android.graphics.Color.WHITE,
+                        label = "🏁 $cleanDest"
+                    )
+                )
+            }
+            busDestFeatures.add(
+                Feature.fromGeometry(Point.fromLngLat(endPt.second, endPt.first)).apply {
+                    addStringProperty("iconId", destIconId)
+                }
+            )
+        }
     }
     style.getSourceAs<GeoJsonSource>(BUS_ROUTE_SOURCE_ID)
         ?.setGeoJson(FeatureCollection.fromFeatures(busRouteFeatures))
+    style.getSourceAs<GeoJsonSource>(BUS_ROUTE_DEST_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(busDestFeatures))
 
-    // 6c. Live moving tracked bus/minibus GPS markers (drawn on VERY TOP layer)
+    // 6c. Live moving tracked bus/minibus GPS markers + compass heading radar beacon
+    if (style.getImage(LIVE_BUS_DIR_BUS_ICON_ID) == null) {
+        style.addImage(LIVE_BUS_DIR_BUS_ICON_ID, createHeadingBeaconBitmap(context, android.graphics.Color.parseColor("#00B38B")))
+    }
+    if (style.getImage(LIVE_BUS_DIR_MINI_ICON_ID) == null) {
+        style.addImage(LIVE_BUS_DIR_MINI_ICON_ID, createHeadingBeaconBitmap(context, android.graphics.Color.parseColor("#0033B4")))
+    }
     val liveBusFeatures = mutableListOf<Feature>()
     if (!isNavigating && liveTrackedVehicles.isNotEmpty()) {
         liveTrackedVehicles.take(8).forEachIndexed { idx, v ->
-            val iconId = "livebus_v2_${v.shortName}_${v.colorHex}_${v.isMinibus}"
+            val iconId = "livebus_v3_${v.shortName}_${v.colorHex}_${v.isMinibus}"
             if (style.getImage(iconId) == null) {
                 style.addImage(
                     iconId,
@@ -728,6 +838,8 @@ private fun syncMapOverlays(
                     addStringProperty("kind", "live_bus")
                     addStringProperty("idx", idx.toString())
                     addStringProperty("iconId", iconId)
+                    addNumberProperty("heading", v.heading.toDouble())
+                    addStringProperty("dirIconId", if (v.isMinibus) LIVE_BUS_DIR_MINI_ICON_ID else LIVE_BUS_DIR_BUS_ICON_ID)
                 }
             )
         }
@@ -1130,6 +1242,7 @@ fun MapScreen(
         animatedLiveVehicles,
         trackedRoutePolyline,
         trackedArrival?.colorHex,
+        trackedArrival?.headsignKa,
         focusedBusStop?.stopId,
         currentZoom,
         state.weather,
@@ -1154,6 +1267,7 @@ fun MapScreen(
                 liveTrackedVehicles = animatedLiveVehicles,
                 trackedRoutePolyline = trackedRoutePolyline,
                 trackedRouteColorHex = trackedArrival?.colorHex,
+                trackedDestinationKa = trackedArrival?.headsignKa,
                 selectedStopId = focusedBusStop?.stopId,
                 currentZoom = currentZoom,
                 weather = state.weather,
@@ -1764,7 +1878,7 @@ fun MapScreen(
                     }
                     BlinkingLiveGreenDot(sizeDp = 7)
                     Text(
-                        text = "ცოცხალი რუკა",
+                        text = "→ ${trackingArrTop.headsignKa}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = VeloColors.TextPrimary,
@@ -4064,6 +4178,99 @@ private fun TtcMinibusVectorIcon(
     }
 }
 
+private fun createRouteChevronBitmap(context: android.content.Context): Bitmap {
+    val density = context.resources.displayMetrics.density
+    val size = (16 * density).toInt()
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(120, 15, 23, 42)
+        style = Paint.Style.STROKE
+        strokeWidth = 3.6f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 2.2f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    // Right-pointing chevron (›) aligns automatically along LineString travel direction
+    val p = Path().apply {
+        moveTo(size * 0.34f, size * 0.24f)
+        lineTo(size * 0.70f, size * 0.50f)
+        lineTo(size * 0.34f, size * 0.76f)
+    }
+    canvas.drawPath(p, shadowPaint)
+    canvas.drawPath(p, arrowPaint)
+    return bitmap
+}
+
+private fun createHeadingBeaconBitmap(
+    context: android.content.Context,
+    colorArgb: Int
+): Bitmap {
+    val density = context.resources.displayMetrics.density
+    val size = (58 * density).toInt()
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val cx = size / 2f
+    val cy = size / 2f
+    val r = size * 0.44f
+
+    val red = android.graphics.Color.red(colorArgb)
+    val green = android.graphics.Color.green(colorArgb)
+    val blue = android.graphics.Color.blue(colorArgb)
+
+    // Soft glowing radar ring at live GPS anchor
+    val radarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(
+            cx, cy, r,
+            intArrayOf(
+                android.graphics.Color.argb(125, red, green, blue),
+                android.graphics.Color.argb(55, red, green, blue),
+                android.graphics.Color.argb(0, red, green, blue)
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+    canvas.drawCircle(cx, cy, r, radarPaint)
+
+    // Sharp north-pointing directional cone (0° = North; rotated by MapLibre iconRotate(heading))
+    val cone = Path().apply {
+        moveTo(cx, cy - r * 0.96f)
+        lineTo(cx - r * 0.36f, cy - r * 0.30f)
+        lineTo(cx, cy - r * 0.48f)
+        lineTo(cx + r * 0.36f, cy - r * 0.30f)
+        close()
+    }
+    val coneStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 2.0f * density
+        strokeJoin = Paint.Join.ROUND
+    }
+    val coneFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorArgb
+        style = Paint.Style.FILL
+    }
+    canvas.drawPath(cone, coneStroke)
+    canvas.drawPath(cone, coneFill)
+
+    // Anchor core dot
+    val coreBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, 5.2f * density, coreBorder)
+    canvas.drawCircle(cx, cy, 3.4f * density, coneFill)
+
+    return bitmap
+}
+
 private fun createLiveVehiclePinBitmap(
     context: android.content.Context,
     shortName: String,
@@ -4073,15 +4280,16 @@ private fun createLiveVehiclePinBitmap(
     val density = context.resources.displayMetrics.density
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
-        textSize = 13f * density
+        textSize = 13.5f * density
         textAlign = Paint.Align.LEFT
         isFakeBoldText = true
     }
     val textW = textPaint.measureText(shortName)
-    val pillH = (32 * density)
-    val tipH = (7 * density)
-    val totalH = (pillH + tipH + 2f * density).toInt()
-    val w = (textW + 44f * density).toInt().coerceAtLeast((68 * density).toInt())
+    val pillH = 36f * density
+    val tipH = 8f * density
+    val totalH = (pillH + tipH + 3f * density).toInt()
+    val medD = 26f * density // white circular medallion diameter on left
+    val w = (textW + medD + 36f * density).toInt().coerceAtLeast((82 * density).toInt())
     val bitmap = Bitmap.createBitmap(w, totalH, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
@@ -4089,84 +4297,120 @@ private fun createLiveVehiclePinBitmap(
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
         style = Paint.Style.FILL
-        setShadowLayer(4f * density, 0f, 1.5f * density, android.graphics.Color.argb(145, 15, 23, 42))
-    }
-    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = colorArgb
-        style = Paint.Style.FILL
+        setShadowLayer(4.5f * density, 0f, 1.8f * density, android.graphics.Color.argb(150, 15, 23, 42))
     }
 
-    // Bottom pointer triangle (exact anchor tip!)
+    // Subtle glossy vertical gradient for modern premium look
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(colorArgb, hsv)
+    val topHsv = hsv.clone().apply { this[2] = (this[2] * 1.15f).coerceAtMost(1f) }
+    val botHsv = hsv.clone().apply { this[2] = (this[2] * 0.80f).coerceAtLeast(0f) }
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        shader = LinearGradient(
+            0f, 2f * density, 0f, pillH,
+            android.graphics.Color.HSVToColor(topHsv),
+            android.graphics.Color.HSVToColor(botHsv),
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    // Outer white capsule + sharp pointer tip
     val cx = w / 2f
     val tipY = pillH + tipH
     val outerTip = Path().apply {
-        moveTo(cx - 7.5f * density, pillH - 2f * density)
+        moveTo(cx - 8f * density, pillH - 2f * density)
         lineTo(cx, tipY)
-        lineTo(cx + 7.5f * density, pillH - 2f * density)
+        lineTo(cx + 8f * density, pillH - 2f * density)
         close()
     }
     canvas.drawPath(outerTip, borderPaint)
-
-    val outerPill = RectF(2f * density, 2f * density, w - 2f * density, pillH)
-    canvas.drawRoundRect(outerPill, r, r, borderPaint)
+    canvas.drawRoundRect(RectF(2.5f * density, 2.5f * density, w - 2.5f * density, pillH), r, r, borderPaint)
 
     val innerTip = Path().apply {
-        moveTo(cx - 5f * density, pillH - 3f * density)
-        lineTo(cx, tipY - 2.2f * density)
-        lineTo(cx + 5f * density, pillH - 3f * density)
+        moveTo(cx - 5.4f * density, pillH - 3.5f * density)
+        lineTo(cx, tipY - 2.6f * density)
+        lineTo(cx + 5.4f * density, pillH - 3.5f * density)
         close()
     }
     canvas.drawPath(innerTip, fillPaint)
+    canvas.drawRoundRect(RectF(4.5f * density, 4.5f * density, w - 4.5f * density, pillH - 2f * density), r - 2f * density, r - 2f * density, fillPaint)
 
-    val innerPill = RectF(4f * density, 4f * density, w - 4f * density, pillH - 2f * density)
-    canvas.drawRoundRect(innerPill, r - 2f * density, r - 2f * density, fillPaint)
-
-    // Crisp vector icon on left
-    val iconLeft = 9f * density
-    val iconSize = (if (isMinibus) 12.5f else 13.5f) * density
-    val iconTop = (pillH + 2f * density - iconSize) / 2f
+    // White circular medallion on left with detailed brand-colored Bus / Minibus silhouette
+    val midY = (pillH + 2.5f * density) / 2f
+    val medCx = 4.5f * density + 3f * density + medD / 2f
     val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
         style = Paint.Style.FILL
     }
-    canvas.drawRoundRect(
-        RectF(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize * 0.85f),
-        2.4f * density,
-        2.4f * density,
-        whitePaint
-    )
-    val winPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    canvas.drawCircle(medCx, midY, medD / 2f, whitePaint)
+
+    val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorArgb
         style = Paint.Style.FILL
     }
-    canvas.drawRoundRect(
-        RectF(
-            iconLeft + iconSize * 0.15f,
-            iconTop + iconSize * 0.17f,
-            iconLeft + iconSize * 0.85f,
-            iconTop + iconSize * 0.52f
-        ),
-        1.1f * density,
-        1.1f * density,
-        winPaint
-    )
+    val iconCutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.FILL
+    }
+    val iw = medD * 0.62f
+    val ih = medD * 0.62f
+    val il = medCx - iw / 2f
+    val it = midY - ih / 2f - 0.5f * density
+
+    if (isMinibus) {
+        // Sleek sloped Sprinter/minibus cab silhouette
+        val cab = Path().apply {
+            moveTo(il + iw * 0.16f, it + ih * 0.08f)
+            lineTo(il + iw * 0.84f, it + ih * 0.08f)
+            lineTo(il + iw * 0.96f, it + ih * 0.42f)
+            lineTo(il + iw * 0.96f, it + ih * 0.82f)
+            lineTo(il + iw * 0.04f, it + ih * 0.82f)
+            lineTo(il + iw * 0.04f, it + ih * 0.42f)
+            close()
+        }
+        canvas.drawPath(cab, iconPaint)
+        val win = Path().apply {
+            moveTo(il + iw * 0.22f, it + ih * 0.18f)
+            lineTo(il + iw * 0.78f, it + ih * 0.18f)
+            lineTo(il + iw * 0.86f, it + ih * 0.46f)
+            lineTo(il + iw * 0.14f, it + ih * 0.46f)
+            close()
+        }
+        canvas.drawPath(win, iconCutPaint)
+        canvas.drawCircle(il + iw * 0.24f, it + ih * 0.65f, iw * 0.085f, iconCutPaint)
+        canvas.drawCircle(il + iw * 0.76f, it + ih * 0.65f, iw * 0.085f, iconCutPaint)
+    } else {
+        // Modern wide city bus front silhouette with mirrors, LED strip & panoramic glass
+        canvas.drawRoundRect(RectF(il - iw * 0.06f, it + ih * 0.26f, il + iw * 0.04f, it + ih * 0.46f), 1f * density, 1f * density, iconPaint)
+        canvas.drawRoundRect(RectF(il + iw * 0.96f, it + ih * 0.26f, il + iw * 1.06f, it + ih * 0.46f), 1f * density, 1f * density, iconPaint)
+        canvas.drawRoundRect(RectF(il + iw * 0.06f, it + ih * 0.05f, il + iw * 0.94f, it + ih * 0.83f), 2.8f * density, 2.8f * density, iconPaint)
+        canvas.drawRoundRect(RectF(il + iw * 0.26f, it + ih * 0.12f, il + iw * 0.74f, it + ih * 0.21f), 1f * density, 1f * density, iconCutPaint)
+        canvas.drawRoundRect(RectF(il + iw * 0.16f, it + ih * 0.26f, il + iw * 0.84f, it + ih * 0.54f), 1.4f * density, 1.4f * density, iconCutPaint)
+        canvas.drawCircle(il + iw * 0.26f, it + ih * 0.69f, iw * 0.08f, iconCutPaint)
+        canvas.drawCircle(il + iw * 0.74f, it + ih * 0.69f, iw * 0.08f, iconCutPaint)
+    }
+    // Wheels
+    canvas.drawRoundRect(RectF(il + iw * 0.14f, it + ih * 0.80f, il + iw * 0.34f, it + ih * 0.98f), 1.2f * density, 1.2f * density, iconPaint)
+    canvas.drawRoundRect(RectF(il + iw * 0.66f, it + ih * 0.80f, il + iw * 0.86f, it + ih * 0.98f), 1.2f * density, 1.2f * density, iconPaint)
 
     // Bold route number
-    val midY = (pillH + 2f * density) / 2f
+    val textX = medCx + medD / 2f + 6.5f * density
     val textY = midY - (textPaint.descent() + textPaint.ascent()) / 2f
-    canvas.drawText(shortName, iconLeft + iconSize + 5f * density, textY, textPaint)
+    canvas.drawText(shortName, textX, textY, textPaint)
 
-    // Bright green LIVE halo dot on right
+    // Bright green LIVE pulsing halo dot on right
+    val dotX = w - 12.5f * density
     val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.argb(120, 52, 211, 153)
+        color = android.graphics.Color.argb(135, 52, 211, 153)
         style = Paint.Style.FILL
     }
     val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.parseColor("#34D399")
+        color = android.graphics.Color.parseColor("#4ADE80")
         style = Paint.Style.FILL
     }
-    canvas.drawCircle(w - 11f * density, midY, 5.2f * density, haloPaint)
-    canvas.drawCircle(w - 11f * density, midY, 3.2f * density, dotPaint)
+    canvas.drawCircle(dotX, midY, 5.5f * density, haloPaint)
+    canvas.drawCircle(dotX, midY, 3.2f * density, dotPaint)
 
     return bitmap
 }
