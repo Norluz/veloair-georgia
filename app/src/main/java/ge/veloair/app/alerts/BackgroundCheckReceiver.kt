@@ -7,8 +7,11 @@ import android.os.PowerManager
 import androidx.work.Constraints
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import ge.veloair.app.data.AlertPreferences
+import ge.veloair.app.data.AlertSeverity
+import ge.veloair.app.data.ChangeAlert
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,6 +24,20 @@ class BackgroundCheckReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         val prefs = AlertPreferences(appCtx)
         val settings = prefs.loadSettings()
+
+        if (action == VeloNotificationHelper.ACTION_TEST_BG_POPUP) {
+            val testAlert = ChangeAlert(
+                id = "bg_test_${System.currentTimeMillis()}",
+                titleKa = "🧪 ფონური Popup მუშაობს! ✅",
+                messageKa = "შეტყობინებები დახურულ აპლიკაციაზეც წარმატებით მოდის.",
+                adviceKa = "ახლა ჰაერის, ტემპერატურის, ამინდის ან ახალი ვერსიის ცვლილებაზე Popup ავტომატურად ამოვარდება!",
+                severity = AlertSeverity.INFO,
+                emoji = "🧪"
+            )
+            VeloNotificationHelper.showSystemNotification(appCtx, testAlert)
+            AlertSoundManager.play(appCtx, settings.soundPreset)
+            return
+        }
 
         if (!settings.popupsEnabled || !VeloNotificationHelper.hasNotificationPermission(appCtx)) {
             VeloNotificationHelper.cancelBackgroundAlarm(appCtx)
@@ -52,8 +69,9 @@ class BackgroundCheckReceiver : BroadcastReceiver() {
                             }.getOrNull()
                         }
                         if (res == null) {
-                            // Slow network fallback: offload to WorkManager immediately
+                            // Slow network fallback: offload to expedited WorkManager immediately
                             val fallback = OneTimeWorkRequestBuilder<AirWeatherCheckWorker>()
+                                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                                 .setConstraints(
                                     Constraints.Builder()
                                         .setRequiredNetworkType(NetworkType.CONNECTED)

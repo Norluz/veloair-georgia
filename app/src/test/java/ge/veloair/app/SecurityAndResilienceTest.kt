@@ -837,4 +837,39 @@ class SecurityAndResilienceTest {
         assertTrue(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("weather_change_precip", "weather_change_precip", now - 60L * 60L * 1000L, now))
         assertFalse(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("weather_change_precip", "weather_change_precip", now - 4L * 60L * 60L * 1000L, now))
     }
+
+    @Test
+    fun appUpdaterExtractsReleaseTagFromRedirectUrl() {
+        assertEquals(
+            "v4.7.4",
+            AppUpdater.extractTagFromReleaseUrl("https://github.com/Norluz/veloair-georgia/releases/tag/v4.7.4")
+        )
+        assertEquals(
+            "v4.7.4",
+            AppUpdater.extractTagFromReleaseUrl("https://github.com/Norluz/veloair-georgia/releases/tag/v4.7.4?source=web")
+        )
+        assertEquals(
+            null,
+            AppUpdater.extractTagFromReleaseUrl("https://github.com/Norluz/veloair-georgia/releases/latest")
+        )
+    }
+
+    @Test
+    fun usAqiMatchesIqAirAndCalibratesForecastAgainstGroundSensors() {
+        // Exact IQAir reference screenshot check: PM2.5 14.5 µg/m³ == 61 US AQI ("Moderate")
+        assertEquals(61, UsAqiCalculator.pm25ToUsAqi(14.5))
+        assertEquals(UsAqiCategory.MODERATE, UsAqiCalculator.categoryForAqi(61))
+
+        // Open-Meteo raw model=98 while live air.gov.ge ground station=56 -> calibrated +1h MUST anchor near 56
+        val calibrated1h = UsAqiCalculator.calibrateForecastAqi(
+            rawForecastAqi = 98,
+            liveGroundAqi = 56,
+            liveModelAqi = 98,
+            hoursAhead = 1
+        )
+        assertTrue("Expected calibrated +1h AQI in 54..60, got $calibrated1h", calibrated1h in 54..60)
+
+        // +0h MUST return live ground reading directly
+        assertEquals(56, UsAqiCalculator.calibrateForecastAqi(98, 56, 98, hoursAhead = 0))
+    }
 }

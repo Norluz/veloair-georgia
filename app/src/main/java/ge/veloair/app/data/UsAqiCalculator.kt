@@ -232,4 +232,25 @@ object UsAqiCalculator {
         fallbackOpenMeteoAqi: Int? = null,
         fallbackOpenMeteoPm25: Double? = null
     ): UsAqiResult = computeForPollutants(station.pollutants, fallbackOpenMeteoAqi, fallbackOpenMeteoPm25)
+
+    /**
+     * Calibrates coarse Open-Meteo CAMS forecast AQI values against the live ground sensor reading
+     * (same anchor technique IQAir uses so "Now" and upcoming hours/days never jump wildly from 56 to 98).
+     * Calibration weight decays smoothly over 72 hours so multi-day model trends stay intact.
+     */
+    fun calibrateForecastAqi(
+        rawForecastAqi: Int?,
+        liveGroundAqi: Int,
+        liveModelAqi: Int?,
+        hoursAhead: Int
+    ): Int {
+        if (liveGroundAqi <= 0) return (rawForecastAqi ?: 0).coerceIn(0, 500)
+        if (hoursAhead <= 0 || rawForecastAqi == null || rawForecastAqi <= 0) return liveGroundAqi.coerceIn(0, 500)
+        if (liveModelAqi == null || liveModelAqi <= 0) return liveGroundAqi.coerceIn(0, 500)
+
+        val ratio = (liveGroundAqi.toDouble() / liveModelAqi.toDouble()).coerceIn(0.35, 2.5)
+        val decay = (1.0 - (hoursAhead.coerceAtLeast(0) / 72.0)).coerceIn(0.25, 1.0)
+        val effectiveFactor = 1.0 + (ratio - 1.0) * decay
+        return (rawForecastAqi * effectiveFactor).roundToInt().coerceIn(1, 500)
+    }
 }

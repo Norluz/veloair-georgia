@@ -101,5 +101,5 @@ jobs:
           else
             gh release create "$TAG" "$APK" \
               --title "ihaeri $TAG" \
-              --notes "ihaeri $TAG: აპლიკაციის დახურვის დროსაც საიმედო ფონური შეტყობინებები (ჰაერი, ტემპერატურა და ნალექის რეალური დაწყება) — 5-წუთიანი Doze-safe AlarmManager ჯაჭვი, self-healing WorkManager, გადატვირთვის/განახლების შემდეგ ავტო-აღდგენა და ბატარეის შეზღუდვის 1-კლიკით მოხსნა OnePlus/Samsung/Xiaomi-ზე, მუდმივი ჩუმი ბანერის გარეშე!"
+              --notes "ihaeri $TAG: 1) OnePlus/Android-ზე საიმედო მცურავი Popup შეტყობინებები (ihaeri_live_alerts_v3 + CATEGORY_REMINDER + პარალელური ~2წმ ფონური შემოწმება) და 5-წამიანი ფონური Popup ტესტი. 2) განახლების ავტომატური Popup აპის გახსნაზე/ყოველ 5წთ/ფონში (GitHub rate-limit fallback-ით). 3) საათობრივი და დღიური AQI პროგნოზების კალიბრაცია რეალურ air.gov.ge სენსორებთან (აღარ ხტუნავს 56-დან 98-ზე) და ქალაქის საშუალო AQI!"
           fi

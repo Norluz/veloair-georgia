@@ -225,6 +225,7 @@ fun HomeScreen(
                 item(key = "iq_stations_strip") {
                     IqAirStationsStripCard(
                         stations = state.stations,
+                        activeCityKa = station.cityKa,
                         onClick = { onOpenDetails(station) }
                     )
                 }
@@ -291,11 +292,12 @@ fun HomeScreen(
                         }
                     }
 
-                    // 5. ICONIC IQAIR DAILY FORECAST (3d | 7d switcher with AQI pills!)
+                    // 5. ICONIC IQAIR DAILY FORECAST (3d | 7d switcher with calibrated AQI pills!)
                     if (w.dailyNext5.isNotEmpty()) {
                         item(key = "iq_daily") {
                             IqAirDailyForecastCard(
                                 weather = w,
+                                currentUsAqi = usAqi.aqi,
                                 show7Day = show7Day,
                                 onSelect7Day = { show7Day = it }
                             )
@@ -667,8 +669,24 @@ private fun IqAirHeroCard(
 @Composable
 private fun IqAirStationsStripCard(
     stations: List<StationData>,
+    activeCityKa: String = "თბილისი",
     onClick: () -> Unit
 ) {
+    val cityPool = remember(stations, activeCityKa) {
+        val exact = if (activeCityKa != "ჩემი ლოკაცია" && activeCityKa != "ყველა") {
+            stations.filter { it.cityKa == activeCityKa }
+        } else {
+            emptyList()
+        }
+        exact.ifEmpty { stations.filter { it.cityKa == "თბილისი" } }.ifEmpty { stations }
+    }
+    val cityAvgAqi = remember(cityPool) {
+        cityPool.mapNotNull { UsAqiCalculator.computeForStation(it).aqi.takeIf { v -> v > 0 } }
+            .takeIf { it.isNotEmpty() }
+            ?.average()
+            ?.toInt()
+    }
+    val cityLabel = cityPool.firstOrNull()?.cityKa ?: "ქალაქი"
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
@@ -716,7 +734,11 @@ private fun IqAirStationsStripCard(
                     color = VeloColors.TextPrimary
                 )
                 Text(
-                    text = "30-დღიანი გრაფიკი და წლიური სტატისტიკა",
+                    text = if (cityAvgAqi != null) {
+                        "$cityLabel • საშუალო: $cityAvgAqi US AQI"
+                    } else {
+                        "30-დღიანი გრაფიკი და წლიური სტატისტიკა"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = VeloColors.TextMuted
                 )
@@ -762,7 +784,12 @@ private fun IqAirHourlyForecastCard(
                     val aqiVal = if (h.hourLabel == "ახლა" && currentUsAqi > 0) {
                         currentUsAqi
                     } else {
-                        h.usAqi ?: currentUsAqi
+                        UsAqiCalculator.calibrateForecastAqi(
+                            rawForecastAqi = h.usAqi,
+                            liveGroundAqi = currentUsAqi,
+                            liveModelAqi = weather.openMeteoUsAqi,
+                            hoursAhead = idx
+                        )
                     }
                     val cat = UsAqiCalculator.categoryForAqi(aqiVal)
                     Column(
@@ -841,6 +868,7 @@ private fun IqAirHourlyForecastCard(
 @Composable
 private fun IqAirDailyForecastCard(
     weather: WeatherSnapshot,
+    currentUsAqi: Int = 0,
     show7Day: Boolean,
     onSelect7Day: (Boolean) -> Unit
 ) {
@@ -890,7 +918,16 @@ private fun IqAirDailyForecastCard(
             }
 
             visibleDays.forEachIndexed { idx, d ->
-                val aqiVal = d.usAqi ?: weather.openMeteoUsAqi ?: 0
+                val aqiVal = if (idx == 0 && currentUsAqi > 0) {
+                    currentUsAqi
+                } else {
+                    UsAqiCalculator.calibrateForecastAqi(
+                        rawForecastAqi = d.usAqi,
+                        liveGroundAqi = currentUsAqi,
+                        liveModelAqi = weather.openMeteoUsAqi,
+                        hoursAhead = idx * 24
+                    )
+                }
                 val cat = UsAqiCalculator.categoryForAqi(aqiVal)
                 Row(
                     modifier = Modifier

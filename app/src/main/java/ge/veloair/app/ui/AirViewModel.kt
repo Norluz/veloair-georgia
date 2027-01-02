@@ -183,6 +183,7 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
 
     private val isAppInForeground = MutableStateFlow(true)
     private var userManuallyPickedCity = false
+    private var lastAutoUpdateCheckMs: Long = 0L
     private var stationsJob: Job? = null
     private var weatherJob: Job? = null
     private var locationJob: Job? = null
@@ -250,6 +251,9 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
             if (wasInBackground && !_uiState.value.isLoading && !_uiState.value.isRefreshing) {
                 loadStations(isManualRefresh = true)
             }
+            if (wasInBackground && System.currentTimeMillis() - lastAutoUpdateCheckMs > 60_000L) {
+                checkForAppUpdate(userInitiated = false)
+            }
         }
     }
 
@@ -264,12 +268,17 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 delay(1000L)
             }
         }
-        // Automatic live data sync every 30 seconds while app is in foreground
+        // Automatic live data sync every 30 seconds + update check every 5 minutes while open
         viewModelScope.launch {
+            var tick = 0
             while (true) {
                 delay(30_000L)
+                tick++
                 if (isAppInForeground.value && !_uiState.value.isLoading && !_uiState.value.isRefreshing) {
                     loadStations(isManualRefresh = true)
+                }
+                if (isAppInForeground.value && tick % 10 == 0) {
+                    checkForAppUpdate(userInitiated = false)
                 }
             }
         }
@@ -768,7 +777,11 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
             }
             val nowStr = nowGeorgia().format(DateTimeFormatter.ofPattern("HH:mm"))
             try {
+                lastAutoUpdateCheckMs = System.currentTimeMillis()
                 val release = updater.checkForUpdate()
+                if (release != null && !alertPrefs.wasUpdateVersionNotified(release.versionName)) {
+                    alertPrefs.markUpdateVersionNotified(release.versionName)
+                }
                 _uiState.update { current ->
                     current.copy(
                         updateState = current.updateState.copy(

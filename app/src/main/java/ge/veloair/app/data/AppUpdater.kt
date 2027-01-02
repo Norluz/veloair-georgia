@@ -24,27 +24,33 @@ class AppUpdater {
     private val client = SafeHttpClient.updaterClient
 
     suspend fun checkForUpdate(): AppReleaseInfo? = withContext(Dispatchers.IO) {
+        val fromApi = runCatching { checkViaGithubApi() }.getOrNull()
+        fromApi ?: runCatching { checkViaRedirectFallback() }.getOrNull()
+    }
+
+    private fun checkViaGithubApi(): AppReleaseInfo? {
         val url = "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/vnd.github+json")
+            .header("Cache-Control", "no-cache")
             .header("User-Agent", "VeloAirGeorgia/${BuildConfig.VERSION_NAME}")
             .build()
 
         client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@withContext null
-            val respBody = resp.body ?: return@withContext null
+            if (!resp.isSuccessful) return null
+            val respBody = resp.body ?: return null
             val body = SafeHttpClient.readBoundedUtf8(respBody, 512L * 1024L)
             val json = JSONObject(body)
             val tag = json.optString("tag_name", "").trim()
             val cleanRemote = tag.removePrefix("v").removePrefix("V")
-            if (cleanRemote.isBlank()) return@withContext null
+            if (cleanRemote.isBlank()) return null
 
             if (!isNewerVersion(cleanRemote, BuildConfig.VERSION_NAME)) {
-                return@withContext null
+                return null
             }
 
-            val assets = json.optJSONArray("assets") ?: return@withContext null
+            val assets = json.optJSONArray("assets") ?: return null
             var apkUrl = ""
             var apkSize = 0L
             for (i in 0 until assets.length()) {
@@ -56,9 +62,9 @@ class AppUpdater {
                     break
                 }
             }
-            if (apkUrl.isBlank()) return@withContext null
+            if (apkUrl.isBlank()) return null
             if (!SafeHttpClient.isTrustedRepoReleaseUrl(apkUrl, BuildConfig.GITHUB_OWNER, BuildConfig.GITHUB_REPO)) {
-                return@withContext null
+                return null
             }
 
             val publishedRaw = json.optString("published_at", "")
@@ -70,7 +76,7 @@ class AppUpdater {
                 ""
             }
 
-            AppReleaseInfo(
+            return AppReleaseInfo(
                 tagName = tag,
                 versionName = cleanRemote,
                 title = json.optString("name", "ახალი ვერსია $tag").ifBlank { "ახალი ვერსია $tag" },
@@ -79,6 +85,37 @@ class AppUpdater {
                 apkDownloadUrl = apkUrl,
                 apkSizeBytes = apkSize,
                 publishedAtKa = publishedKa
+            )
+        }
+    }
+
+    private fun checkViaRedirectFallback(): AppReleaseInfo? {
+        val url = "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
+        val req = Request.Builder()
+            .url(url)
+            .header("Cache-Control", "no-cache")
+            .header("User-Agent", "ihaeri/${BuildConfig.VERSION_NAME}")
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            val finalUrl = resp.request.url.toString()
+            val tag = extractTagFromReleaseUrl(finalUrl) ?: return null
+            val cleanRemote = tag.removePrefix("v").removePrefix("V")
+            if (cleanRemote.isBlank() || !isNewerVersion(cleanRemote, BuildConfig.VERSION_NAME)) {
+                return null
+            }
+            val apkUrl = "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/download/$tag/ihaeri-$tag.apk"
+            if (!SafeHttpClient.isTrustedRepoReleaseUrl(apkUrl, BuildConfig.GITHUB_OWNER, BuildConfig.GITHUB_REPO)) {
+                return null
+            }
+            return AppReleaseInfo(
+                tagName = tag,
+                versionName = cleanRemote,
+                title = "ihaeri $tag",
+                releaseNotes = "გამოვიდა ახალი ვერსია $tag — დააჭირეთ 1-კლიკით განახლებისთვის.",
+                apkDownloadUrl = apkUrl,
+                apkSizeBytes = 0L,
+                publishedAtKa = ""
             )
         }
     }
@@ -231,6 +268,18 @@ class AppUpdater {
                     }
                 }
             }
+        }
+
+        internal fun extractTagFromReleaseUrl(finalUrl: String): String? {
+            val marker = "/releases/tag/"
+            val idx = finalUrl.indexOf(marker)
+            if (idx < 0) return null
+            val raw = finalUrl.substring(idx + marker.length)
+                .substringBefore('?')
+                .substringBefore('#')
+                .substringBefore('/')
+                .trim()
+            return raw.takeIf { it.isNotBlank() && it.length <= 32 }
         }
 
         fun isNewerVersion(remote: String, current: String): Boolean {

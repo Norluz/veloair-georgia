@@ -534,12 +534,31 @@ fun GuideAndUpdateScreen(
                         color = VeloColors.TextMuted
                     )
 
+                    var bgTestScheduled by remember { mutableStateOf(false) }
                     OutlinedButton(
                         onClick = onTestAlertPopup,
                         modifier = Modifier.fillMaxWidth(),
                         border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.5f))
                     ) {
                         Text("ტესტ-Popup შეტყობინების ნახვა", color = VeloColors.AccentTeal)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            VeloNotificationHelper.scheduleTestBackgroundPopup(context, 5)
+                            bgTestScheduled = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, Color(0xFF059669).copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = if (bgTestScheduled) {
+                                "✅ გაიშვა! ჩაკეცეთ აპი — 5 წმ-ში მოვა Popup"
+                            } else {
+                                "⏱️ 5-წამიანი ფონური Popup ტესტი (ჩაკეცეთ აპი)"
+                            },
+                            color = Color(0xFF059669),
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
             }

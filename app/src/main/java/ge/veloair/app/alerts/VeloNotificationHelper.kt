@@ -9,6 +9,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -30,6 +32,8 @@ import ge.veloair.app.R
 import ge.veloair.app.data.AirGovApi
 import ge.veloair.app.data.AirInterpolator
 import ge.veloair.app.data.AlertPreferences
+import ge.veloair.app.data.AppReleaseInfo
+import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.ChangeAlert
 import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.PollutantType
@@ -38,38 +42,51 @@ import ge.veloair.app.data.UsAqiCalculator
 import ge.veloair.app.data.WeatherApi
 import ge.veloair.app.data.nowGeorgia
 import ge.veloair.app.widget.IhaeriWidgetProvider
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 object VeloNotificationHelper {
 
-    const val CHANNEL_ID = "ihaeri_live_alerts_v2"
+    const val CHANNEL_ID = "ihaeri_live_alerts_v3"
+    private const val OLD_CHANNEL_ID_V2 = "ihaeri_live_alerts_v2"
     const val MONITOR_CHANNEL_ID = "ihaeri_monitor_status"
     const val ACTION_BG_AIR_CHECK = "ge.veloair.app.ACTION_BG_AIR_CHECK"
+    const val ACTION_TEST_BG_POPUP = "ge.veloair.app.ACTION_TEST_BG_POPUP"
     private const val WORK_NAME = "veloair_hourly_monitor"
     private const val BG_ALARM_REQ_CODE = 9007
+    private const val TEST_BG_ALARM_REQ_CODE = 9008
     private const val BG_ALARM_INTERVAL_MS = 5L * 60L * 1000L // 5 minutes Doze-safe chain
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
+            val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
             val alertChannel = NotificationChannel(
                 CHANNEL_ID,
-                "ჰაერისა და ტემპერატურის ცვლილებები",
+                "ჰაერის, ამინდის და განახლების Popup",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "შეტყობინებები მხოლოდ ჰაერის ხარისხის ან ტემპერატურის ცვლილებისას."
+                description = "მცურავი Popup შეტყობინებები ჰაერის, ტემპერატურის, ამინდის ცვლილებისა და ახალი ვერსიის შესახებ."
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 220, 120, 220)
                 enableLights(true)
+                setSound(defaultSoundUri, audioAttrs)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 setBypassDnd(false)
             }
             nm.createNotificationChannel(alertChannel)
 
-            // Remove old permanent silent monitoring status channel if present
+            // Clean up legacy channels so Android/OxygenOS uses fresh v3 heads-up settings
             runCatching { nm.deleteNotificationChannel(MONITOR_CHANNEL_ID) }
+            runCatching { nm.deleteNotificationChannel(OLD_CHANNEL_ID_V2) }
         }
     }
 
@@ -134,9 +151,9 @@ object VeloNotificationHelper {
                     .bigText("${alert.messageKa}\n\n${alert.adviceKa}")
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setOnlyAlertOnce(false)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
@@ -144,6 +161,63 @@ object VeloNotificationHelper {
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notifId, notification)
+        }
+    }
+
+    fun showUpdateAvailableNotification(context: Context, release: AppReleaseInfo) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+        val notifId = "app_update_available".hashCode()
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_veloair)
+            .setContentTitle("🚀 გამოვიდა ihaeri v${release.versionName}")
+            .setContentText("დააჭირეთ აპლიკაციაში 1-კლიკით განახლებისთვის")
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("გამოვიდა ახალი ვერსია v${release.versionName}!\n\n${release.releaseNotes.take(220)}")
+            )
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setOnlyAlertOnce(false)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        }
+    }
+
+    fun scheduleTestBackgroundPopup(context: Context, delaySeconds: Int = 5) {
+        val appCtx = context.applicationContext
+        val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(appCtx, BackgroundCheckReceiver::class.java).apply {
+            action = ACTION_TEST_BG_POPUP
+        }
+        val pi = PendingIntent.getBroadcast(
+            appCtx,
+            TEST_BG_ALARM_REQ_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val triggerAt = SystemClock.elapsedRealtime() + (delaySeconds.coerceIn(3, 30) * 1000L)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            }
         }
     }
 
@@ -249,7 +323,28 @@ object VeloNotificationHelper {
         val prevWeatherCode = prefs.getLastWeatherCode()
         val lastCode = prefs.getLastStationCode()
 
-        val stations = runCatching { AirGovApi().fetchAllStations48h() }.getOrDefault(emptyList())
+        val (stations, weather, newRelease) = coroutineScope {
+            val stationsDef = async { runCatching { AirGovApi().fetchAllStations48h() }.getOrDefault(emptyList()) }
+            val weatherDef = async { runCatching { WeatherApi.fetchWeather(lat, lon) }.getOrNull() }
+            val updateDef = async {
+                if (prefs.shouldCheckUpdateInBackground()) {
+                    prefs.markBackgroundUpdateChecked()
+                    runCatching { AppUpdater().checkForUpdate() }.getOrNull()
+                } else {
+                    null
+                }
+            }
+            Triple(stationsDef.await(), weatherDef.await(), updateDef.await())
+        }
+
+        if (newRelease != null && !prefs.wasUpdateVersionNotified(newRelease.versionName)) {
+            showUpdateAvailableNotification(context, newRelease)
+            prefs.markUpdateVersionNotified(newRelease.versionName)
+            if (playSound) {
+                AlertSoundManager.play(context, settings.soundPreset)
+            }
+        }
+
         val station: StationData? = if (lastCode == "GPS" || lastCode == "EST") {
             val est = AirInterpolator.estimateForPoint(lat, lon, "ჩემი ლოკაცია", stations)
             if (est != null) {
@@ -277,10 +372,6 @@ object VeloNotificationHelper {
                 ?: stations.minByOrNull { AirInterpolator.haversineKm(lat, lon, it.lat, it.lon) }
                 ?: stations.firstOrNull()
         }
-
-        val weather = runCatching {
-            WeatherApi.fetchWeather(station?.lat ?: lat, station?.lon ?: lon)
-        }.getOrNull()
 
         val sameLocation = lastCode == null || station == null || station.code == lastCode
         val alerts = WeatherApi.detectAlerts(

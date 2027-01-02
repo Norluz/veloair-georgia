@@ -78,6 +78,23 @@ class AlertPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_BATTERY_OPT_PROMPTED, true).apply()
     }
 
+    fun wasUpdateVersionNotified(versionName: String): Boolean {
+        return prefs.getString(KEY_LAST_NOTIFIED_UPDATE_VER, null) == versionName
+    }
+
+    fun markUpdateVersionNotified(versionName: String) {
+        prefs.edit().putString(KEY_LAST_NOTIFIED_UPDATE_VER, versionName).apply()
+    }
+
+    fun shouldCheckUpdateInBackground(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val last = prefs.getLong(KEY_LAST_BG_UPDATE_CHECK_MS, 0L)
+        return (nowMs - last) >= 10L * 60L * 1000L
+    }
+
+    fun markBackgroundUpdateChecked(nowMs: Long = System.currentTimeMillis()) {
+        prefs.edit().putLong(KEY_LAST_BG_UPDATE_CHECK_MS, nowMs).apply()
+    }
+
     fun getSelectedCity(): String = prefs.getString(KEY_SELECTED_CITY, "თბილისი") ?: "თბილისი"
 
     fun saveSelectedCity(cityKa: String) {
@@ -177,6 +194,8 @@ class AlertPreferences(context: Context) {
         private const val KEY_LAST_WEATHER_CODE = "last_weather_code"
         private const val KEY_LAST_BG_CHECK_MS = "last_bg_check_ms"
         private const val KEY_BATTERY_OPT_PROMPTED = "battery_opt_prompted"
+        private const val KEY_LAST_NOTIFIED_UPDATE_VER = "last_notified_update_ver"
+        private const val KEY_LAST_BG_UPDATE_CHECK_MS = "last_bg_update_check_ms"
         private const val KEY_LAST_ALERT_ID = "last_alert_id"
         private const val KEY_LAST_ALERT_TS = "last_alert_ts"
         private const val KEY_BUCKET_ID_PREFIX = "alert_id_"
