@@ -526,11 +526,12 @@ class SecurityAndResilienceTest {
         assertEquals(43.252, decoded[2].first, 0.001)
         assertEquals(-126.453, decoded[2].second, 0.001)
 
-        // Verify route-number search ranking & route pattern parsing
+        // Verify route-number search ranking (prefix ranked before substring) & route pattern parsing
         val matches = BusStopService.filterRoutesByQuery(routes, "№304")
         assertEquals(1, matches.size)
         assertEquals("304", matches[0].shortName)
-        assertEquals(listOf("304"), BusStopService.filterRoutesByQuery(routes, "3").map { it.shortName })
+        assertEquals(listOf("304", "531"), BusStopService.filterRoutesByQuery(routes, "3").map { it.shortName })
+        assertEquals(listOf("304"), BusStopService.filterRoutesByQuery(routes, "30").map { it.shortName })
 
         val patternsJson = """
             {
