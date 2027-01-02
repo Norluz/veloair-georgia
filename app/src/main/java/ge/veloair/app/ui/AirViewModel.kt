@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import ge.veloair.app.BuildConfig
 import ge.veloair.app.alerts.AirMonitorService
 import ge.veloair.app.alerts.AlertSoundManager
 import ge.veloair.app.alerts.AlertSoundPreset
@@ -22,6 +23,7 @@ import ge.veloair.app.data.DwellStatus
 import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.GeorgianCities
 import ge.veloair.app.data.HourlyPoint
+import ge.veloair.app.data.LegalComplianceInfo
 import ge.veloair.app.data.LiveCrowdRadar
 import ge.veloair.app.data.LiveCrowdSummary
 import ge.veloair.app.data.LiveUserActivity
@@ -231,7 +233,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         startAutoRefreshLoop()
     }
 
-    fun shouldAutoPromptBatteryOpt(): Boolean = !alertPrefs.hasRequestedBatteryOpt()
+    fun shouldAutoPromptBatteryOpt(): Boolean =
+        !BuildConfig.IS_PLAY_STORE_BUILD && !alertPrefs.hasRequestedBatteryOpt()
 
     fun markBatteryOptPrompted() {
         alertPrefs.markBatteryOptRequested()
@@ -751,6 +754,17 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(pinnedDwellSpots = updated) }
     }
 
+    fun clearAllLocalUserData() {
+        LegalComplianceInfo.clearAllLocalUserData(getApplication())
+        _uiState.update {
+            it.copy(
+                userProfile = UserProfile(),
+                dwellStatus = null,
+                pinnedDwellSpots = emptyList()
+            )
+        }
+    }
+
     fun logCurrentActivity(typeKa: String) {
         val st = _uiState.value.selectedStation
         val score = if (typeKa.contains("სეირნობა")) st?.walking?.score ?: 0 else st?.cycling?.score ?: 0
@@ -835,6 +849,7 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForAppUpdate(userInitiated: Boolean) {
+        if (!BuildConfig.ALLOW_SELF_UPDATE) return
         viewModelScope.launch {
             _uiState.update {
                 it.copy(

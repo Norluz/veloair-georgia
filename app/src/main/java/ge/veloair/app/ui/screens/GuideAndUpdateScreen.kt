@@ -29,10 +29,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -69,6 +74,7 @@ import ge.veloair.app.alerts.AlertSoundPreset
 import ge.veloair.app.alerts.VeloNotificationHelper
 import ge.veloair.app.data.AlertSettings
 import ge.veloair.app.data.AqiLevel
+import ge.veloair.app.data.LegalComplianceInfo
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.SafeHttpClient
 import ge.veloair.app.data.nowGeorgia
@@ -79,7 +85,8 @@ import java.time.format.DateTimeFormatter
 
 private enum class GuideSection(val labelKa: String) {
     SETTINGS("⚙️ პარამეტრები"),
-    REFERENCE("📖 ცნობარი")
+    REFERENCE("📖 ცნობარი"),
+    LEGAL("⚖️ წყაროები")
 }
 
 @Composable
@@ -95,11 +102,45 @@ fun GuideAndUpdateScreen(
     onTestAlertPopup: () -> Unit,
     onCheckUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
+    onClearAllLocalData: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val hasNotifPerm = VeloNotificationHelper.hasNotificationPermission(context)
     var activeSection by remember { mutableStateOf(GuideSection.SETTINGS) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var deletedBanner by remember { mutableStateOf(false) }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = VeloColors.Surface,
+            title = { Text("ლოკალური მონაცემების წაშლა", color = VeloColors.TextPrimary) },
+            text = {
+                Text(
+                    "წაიშლება თქვენი ლოკალური პროფილი, აქტივობის ჟურნალი, ფავორიტი სადგურები, მონიშნული ადგილები და შენახული კეში. გავაგრძელოთ?",
+                    color = VeloColors.TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearAllLocalData()
+                        showDeleteConfirm = false
+                        deletedBanner = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White)
+                ) {
+                    Text("წაშლა")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDeleteConfirm = false }) {
+                    Text("გაუქმება", color = VeloColors.TextPrimary)
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -213,7 +254,8 @@ fun GuideAndUpdateScreen(
             }
         }
 
-        // Auto-Update Card
+        // Auto-Update Card (shown only on direct GitHub APK builds; Play Store handles updates on playStore builds)
+        if (BuildConfig.ALLOW_SELF_UPDATE) {
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -308,6 +350,7 @@ fun GuideAndUpdateScreen(
                     }
                 }
             }
+        }
         }
 
         // Alerts & Popups Settings Card (Google Android 13+ & Material 3 Compliant)
@@ -424,7 +467,7 @@ fun GuideAndUpdateScreen(
                                     }
                                 )
                             }
-                            if (monitorActive && !isUnrestricted) {
+                            if (monitorActive && !isUnrestricted && !BuildConfig.IS_PLAY_STORE_BUILD) {
                                 Button(
                                     onClick = { VeloNotificationHelper.requestIgnoreBatteryOptimizations(context) },
                                     modifier = Modifier.fillMaxWidth(),
@@ -436,6 +479,18 @@ fun GuideAndUpdateScreen(
                                     Text(
                                         text = "⚡ ჩართე ფონური მუშაობა (შეზღუდვის მოხსნა)",
                                         style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            } else if (monitorActive && !isUnrestricted && BuildConfig.IS_PLAY_STORE_BUILD) {
+                                OutlinedButton(
+                                    onClick = { VeloNotificationHelper.requestIgnoreBatteryOptimizations(context) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.5f))
+                                ) {
+                                    Text(
+                                        text = "აპის ბატარეის პარამეტრები →",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color(0xFFB45309)
                                     )
                                 }
                             }
@@ -600,13 +655,237 @@ fun GuideAndUpdateScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "წყაროები: ჰაერის მონიტორინგის სადგურები, Open-Meteo, Google Maps / OpenStreetMap • თბილისის დრო (UTC+4).",
+                        text = "წყაროები: air.gov.ge (NEA), TTC, Open-Meteo, © OpenStreetMap contributors, OpenFreeMap, Esri, OSRM, US EPA AirNow, FiraGO • თბილისის დრო (UTC+4).",
                         style = MaterialTheme.typography.labelSmall,
                         color = VeloColors.TextMuted
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { activeSection = GuideSection.LEGAL },
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "⚖️ ყველა წყარო, ლიცენზია და წესი →",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = VeloColors.AccentTeal
+                        )
+                    }
                 }
             }
         }
+        } else if (activeSection == GuideSection.LEGAL) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF59E0B).copy(alpha = 0.11f)),
+                    border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = Color(0xFFB45309),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "არაოფიციალური სტატუსის განაცხადი",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color(0xFFB45309)
+                            )
+                        }
+                        Text(
+                            text = LegalComplianceInfo.GOVERNMENT_DISCLAIMER_KA,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.TextPrimary
+                        )
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+                    border = BorderStroke(1.dp, VeloColors.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.HealthAndSafety,
+                                contentDescription = null,
+                                tint = Color(0xFFDC2626),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "სამედიცინო პასუხისმგებლობის უარყოფა",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = VeloColors.TextPrimary
+                            )
+                        }
+                        Text(
+                            text = LegalComplianceInfo.MEDICAL_DISCLAIMER_KA,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.TextSecondary
+                        )
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "მონაცემთა წყაროები და ლიცენზიები (${LegalComplianceInfo.SOURCES.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = VeloColors.TextPrimary
+                )
+            }
+
+            items(LegalComplianceInfo.SOURCES) { src ->
+                Card(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src.url)))
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+                    border = BorderStroke(1.dp, VeloColors.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = src.nameKa,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = VeloColors.TextPrimary
+                            )
+                            Text(
+                                text = "${src.providerKa} • ${src.licenseKa}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VeloColors.AccentTeal
+                            )
+                            Text(
+                                text = src.purposeKa,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VeloColors.TextSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInNew,
+                            contentDescription = "გახსნა",
+                            tint = VeloColors.TextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = VeloColors.Surface),
+                    border = BorderStroke(1.dp, VeloColors.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.PrivacyTip,
+                                contentDescription = null,
+                                tint = VeloColors.AccentTeal,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "კონფიდენციალურობა და Data Safety",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = VeloColors.TextPrimary
+                            )
+                        }
+                        Text(
+                            text = LegalComplianceInfo.DATA_SAFETY_SUMMARY_KA,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(LegalComplianceInfo.PRIVACY_POLICY_URL))
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.5f))
+                            ) {
+                                Text("Privacy Policy", style = MaterialTheme.typography.labelSmall, color = VeloColors.AccentTeal)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(LegalComplianceInfo.TERMS_OF_USE_URL))
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                border = BorderStroke(1.dp, VeloColors.Border)
+                            ) {
+                                Text("Terms of Use", style = MaterialTheme.typography.labelSmall, color = VeloColors.TextPrimary)
+                            }
+                        }
+                        if (deletedBanner) {
+                            Text(
+                                text = "✅ ყველა ლოკალური მონაცემი წაიშალა.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF059669)
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showDeleteConfirm = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.55f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteForever,
+                                contentDescription = null,
+                                tint = Color(0xFFDC2626),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "ყველა ლოკალური მონაცემის წაშლა",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFDC2626)
+                            )
+                        }
+                    }
+                }
+            }
         } else {
         // Official AQI Levels Section
         item {

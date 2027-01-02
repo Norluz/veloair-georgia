@@ -10,6 +10,7 @@ import ge.veloair.app.data.CyclingAdvisor
 import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.GeorgianWalkingSpots
 import ge.veloair.app.data.HourlyPoint
+import ge.veloair.app.data.LegalComplianceInfo
 import ge.veloair.app.data.LiveCrowdRadar
 import ge.veloair.app.data.MapObjectsService
 import ge.veloair.app.data.PoiCategory
@@ -1059,5 +1060,35 @@ class SecurityAndResilienceTest {
         assertEquals("45 წთ", StationaryTracker.formatDwellDurationKa(45))
         assertEquals("1 სთ", StationaryTracker.formatDwellDurationKa(60))
         assertEquals("1 სთ 25 წთ", StationaryTracker.formatDwellDurationKa(85))
+    }
+
+    @Test
+    fun legalComplianceInfoContainsAllSourcesDisclaimersAndHttpsLinks() {
+        assertTrue(LegalComplianceInfo.PRIVACY_POLICY_URL.startsWith("https://github.com/"))
+        assertTrue(LegalComplianceInfo.TERMS_OF_USE_URL.startsWith("https://github.com/"))
+        assertEquals(9, LegalComplianceInfo.SOURCES.size)
+        assertTrue(LegalComplianceInfo.SOURCES.all { it.url.startsWith("https://") })
+        assertTrue(LegalComplianceInfo.SOURCES.all { it.nameKa.isNotBlank() && it.licenseKa.isNotBlank() && it.purposeKa.isNotBlank() })
+
+        val urls = LegalComplianceInfo.SOURCES.map { it.url }.joinToString(" ")
+        listOf(
+            "air.gov.ge",
+            "transit.ttc.com.ge",
+            "open-meteo.com",
+            "openstreetmap.org",
+            "openfreemap.org",
+            "esri.com",
+            "project-osrm.org",
+            "airnow.gov",
+            "FiraGO"
+        ).forEach { expected ->
+            assertTrue("Missing source attribution for $expected", urls.contains(expected))
+        }
+
+        assertTrue(LegalComplianceInfo.GOVERNMENT_DISCLAIMER_KA.contains("არაოფიციალური"))
+        assertTrue(LegalComplianceInfo.GOVERNMENT_DISCLAIMER_KA.contains("air.gov.ge"))
+        assertTrue(LegalComplianceInfo.GOVERNMENT_DISCLAIMER_KA.contains("TTC"))
+        assertTrue(LegalComplianceInfo.MEDICAL_DISCLAIMER_KA.contains("საინფორმაციო"))
+        assertTrue(LegalComplianceInfo.MEDICAL_DISCLAIMER_KA.contains("ექიმ"))
     }
 }

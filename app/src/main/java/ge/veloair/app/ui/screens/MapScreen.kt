@@ -1,5 +1,6 @@
 package ge.veloair.app.ui.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -8,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -64,7 +66,9 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.Traffic
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -127,6 +131,7 @@ import ge.veloair.app.data.DeviceLocationHelper
 import ge.veloair.app.data.GeoPlaceResult
 import ge.veloair.app.data.GeorgianCyclingClimbs
 import ge.veloair.app.data.GeorgianWalkingSpots
+import ge.veloair.app.data.LegalComplianceInfo
 import ge.veloair.app.data.LiveBusArrival
 import ge.veloair.app.data.LiveBusVehicle
 import ge.veloair.app.data.LiveCrowdRadar
@@ -322,15 +327,13 @@ private fun loadIhaeriMapStyle(
             }
 
             if (style.getSource(SAT_SOURCE_ID) == null) {
+                // Legal Esri World Imagery (replaces undocumented Google tile endpoint for Play Store compliance)
                 val satTileSet = TileSet(
                     "2.2.0",
-                    "https://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
-                    "https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
-                    "https://mt2.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
-                    "https://mt3.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
                 ).apply {
                     minZoom = 0f
-                    maxZoom = 20f
+                    maxZoom = 19f
                 }
                 style.addSource(RasterSource(SAT_SOURCE_ID, satTileSet, 256))
             }
@@ -1233,6 +1236,7 @@ fun MapScreen(
     var showTrafficLightsOverlay by remember { mutableStateOf(true) }
     var showShopsOverlay by remember { mutableStateOf(true) }
     var showExtraFilters by remember { mutableStateOf(false) }
+    var showMapAttributionDialog by remember { mutableStateOf(false) }
     var currentZoom by remember { mutableDoubleStateOf(13.5) }
 
     var nearbyTrafficSignals by remember { mutableStateOf<List<TrafficSignalPoint>>(emptyList()) }
@@ -3108,7 +3112,73 @@ fun MapScreen(
                         }
                     }
                 }
+
+                // Always-visible legal Map Attribution pill (OSM ODbL / Esri / OpenFreeMap compliance)
+                Surface(
+                    onClick = { showMapAttributionDialog = true },
+                    shape = RoundedCornerShape(50),
+                    color = VeloColors.Surface.copy(alpha = 0.88f),
+                    shadowElevation = 2.dp,
+                    border = BorderStroke(0.8.dp, VeloColors.Border),
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(
+                        text = if (activeStyle.isSatelliteHybrid) {
+                            "© Esri, Maxar • © OSM • OpenFreeMap"
+                        } else {
+                            "© OSM • OpenFreeMap • Esri"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VeloColors.TextSecondary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
             }
+        }
+
+        if (showMapAttributionDialog) {
+            AlertDialog(
+                onDismissRequest = { showMapAttributionDialog = false },
+                containerColor = VeloColors.Surface,
+                title = { Text("რუკისა და მონაცემების წყაროები", color = VeloColors.TextPrimary) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "• © OpenStreetMap contributors (ODbL 1.0)\n" +
+                                "• OpenFreeMap / OpenMapTiles\n" +
+                                "• Esri World Imagery & World Hillshade\n" +
+                                "• air.gov.ge (NEA) • TTC • Open-Meteo • OSRM",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.TextPrimary
+                        )
+                        Text(
+                            text = LegalComplianceInfo.GOVERNMENT_DISCLAIMER_KA,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VeloColors.TextSecondary
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showMapAttributionDialog = false
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(LegalComplianceInfo.PRIVACY_POLICY_URL))
+                                )
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = VeloColors.AccentTeal, contentColor = Color.White)
+                    ) {
+                        Text("Privacy Policy")
+                    }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { showMapAttributionDialog = false }) {
+                        Text("დახურვა", color = VeloColors.TextPrimary)
+                    }
+                }
+            )
         }
 
         // Right-side My Location + Zoom Controls (clean — no 2D/3D toggle!)

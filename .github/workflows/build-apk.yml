@@ -67,22 +67,26 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Run automated security & resilience unit tests
-        run: gradle testReleaseUnitTest --no-daemon --stacktrace
+      - name: Run automated security & resilience unit tests (both flavors)
+        run: gradle testDirectReleaseUnitTest testPlayStoreReleaseUnitTest --no-daemon --stacktrace
 
-      - name: Build signed release APK
-        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Build signed direct APK & Google Play Store AAB
+        run: gradle assembleDirectRelease bundlePlayStoreRelease --no-daemon --stacktrace
 
-      - name: Extract version and rename APK
+      - name: Extract version and rename APK & AAB
         id: meta
         run: |
           VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          APK_SRC=$(find app/build/outputs/apk/direct/release -name "*.apk" | head -n 1)
           APK_DST="$RUNNER_TEMP/ihaeri-v${VERSION}.apk"
           cp "$APK_SRC" "$APK_DST"
+          AAB_SRC=$(find app/build/outputs/bundle/playStoreRelease -name "*.aab" | head -n 1)
+          AAB_DST="$RUNNER_TEMP/ihaeri-playstore-v${VERSION}.aab"
+          cp "$AAB_SRC" "$AAB_DST"
           echo "apk_path=$APK_DST" >> "$GITHUB_OUTPUT"
-          ls -lh "$APK_DST"
+          echo "aab_path=$AAB_DST" >> "$GITHUB_OUTPUT"
+          ls -lh "$APK_DST" "$AAB_DST"
 
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
@@ -90,16 +94,23 @@ jobs:
           name: ihaeri-v${{ steps.meta.outputs.version }}
           path: ${{ steps.meta.outputs.apk_path }}
 
+      - name: Upload Google Play Store AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ihaeri-playstore-v${{ steps.meta.outputs.version }}
+          path: ${{ steps.meta.outputs.aab_path }}
+
       - name: Publish GitHub Release for 1-click in-app updates
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${{ steps.meta.outputs.version }}"
           APK="${{ steps.meta.outputs.apk_path }}"
+          AAB="${{ steps.meta.outputs.aab_path }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --clobber
+            gh release upload "$TAG" "$APK" "$AAB" --clobber
           else
-            gh release create "$TAG" "$APK" \
+            gh release create "$TAG" "$APK" "$AAB" \
               --title "ihaeri $TAG" \
-              --notes "ihaeri $TAG: 1) Google-სტანდარტის შენობებისა და გზების სტილი (დღის და ღამის რეჟიმშიც!). 2) 2027 წლის ლაივ მაღაზიები და სავაჭრო ობიექტები გზაზე (კატეგორიების ფერადი პინებით და ქართული სახელებით). 3) შუქნიშნები რუკაზე + ავტობუსის შეჩერების/შუქნიშანზე დგომის ამომცნობი. 4) მომხმარებლის 1 ადგილას დაყოვნების ტაიმერი, მონიშვნა (📌) და შეხსენება. 5) ახალი დახვეწილი ავტობუსის გაჩერების აიქონი (მოცილებულია ძველი ორმაგი ნიშნები). 6) დახურულ აპზე «მნიშვნელოვანი განახლება» შეტყობინება ყოველ 5 წუთში (1-კლიკით გადასვლით)."
+              --notes "ihaeri $TAG: Google Play Store-ის სრული შესაბამისობა! 1) ამოღებულია შეზღუდული ნებართვები playStore ბილდიდან (ცალკე direct APK + playStore AAB არქიტექტურა). 2) დაემატა სრული „წესები და წყაროები“ ტაბი (9 ოფიციალური წყარო, ლიცენზიები, არაოფიციალური სტატუსისა და სამედიცინო განაცხადი, 1-კლიკით ლოკალური მონაცემების წაშლა). 3) PRIVACY_POLICY.md და TERMS_OF_USE.md (ქართულ/ინგლისურად). 4) სატელიტური ფენა გადაყვანილია ლეგალურ Esri World Imagery-ზე + ხილული რუკის ატრიბუცია!"
           fi

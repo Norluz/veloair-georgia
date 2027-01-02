@@ -613,6 +613,7 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     onTestAlertPopup = vm::triggerTestAlertPopup,
                                     onCheckUpdate = { vm.checkForAppUpdate(userInitiated = true) },
                                     onInstallUpdate = { vm.downloadAndInstallUpdate(context) },
+                                    onClearAllLocalData = vm::clearAllLocalUserData,
                                     modifier = contentModifier
                                 )
                             }

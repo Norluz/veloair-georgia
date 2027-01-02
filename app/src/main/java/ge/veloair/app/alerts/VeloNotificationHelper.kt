@@ -27,6 +27,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import ge.veloair.app.BuildConfig
 import ge.veloair.app.MainActivity
 import ge.veloair.app.R
 import ge.veloair.app.data.AirGovApi
@@ -252,6 +253,14 @@ object VeloNotificationHelper {
 
     fun requestIgnoreBatteryOptimizations(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (BuildConfig.IS_PLAY_STORE_BUILD) {
+            val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(appDetails) }
+            return
+        }
         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
             data = Uri.parse("package:${context.packageName}")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -334,8 +343,8 @@ object VeloNotificationHelper {
         val prefs = AlertPreferences(context)
         val settings = prefs.loadSettings()
 
-        // ALWAYS check for important app updates even if air/weather popups are muted!
-        if (prefs.shouldCheckUpdateInBackground()) {
+        // ALWAYS check for important app updates on direct GitHub builds even if air/weather popups are muted!
+        if (BuildConfig.ALLOW_SELF_UPDATE && prefs.shouldCheckUpdateInBackground()) {
             prefs.markBackgroundUpdateChecked()
             val newRelease = runCatching { AppUpdater().checkForUpdate() }.getOrNull()
             if (newRelease != null && !prefs.wasUpdateVersionNotified(newRelease.versionName)) {

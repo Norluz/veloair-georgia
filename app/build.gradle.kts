@@ -12,8 +12,8 @@ android {
         applicationId = "ge.veloair.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 56
-        versionName = "4.8.0"
+        versionCode = 57
+        versionName = "4.9.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -21,6 +21,20 @@ android {
 
         buildConfigField("String", "GITHUB_OWNER", "\"Norluz\"")
         buildConfigField("String", "GITHUB_REPO", "\"veloair-georgia\"")
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ALLOW_SELF_UPDATE", "true")
+            buildConfigField("boolean", "IS_PLAY_STORE_BUILD", "false")
+        }
+        create("playStore") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ALLOW_SELF_UPDATE", "false")
+            buildConfigField("boolean", "IS_PLAY_STORE_BUILD", "true")
+        }
     }
 
     signingConfigs {
