@@ -169,6 +169,12 @@ import kotlin.math.roundToInt
 private const val SAT_SOURCE_ID = "ihaeri-sat-src"
 private const val SAT_LAYER_ID = "ihaeri-sat-layer"
 
+private const val RELIEF_SOURCE_ID = "ihaeri-relief-src"
+private const val RELIEF_LAYER_ID = "ihaeri-relief-layer"
+
+private const val HILLSHADE_SOURCE_ID = "ihaeri-hillshade-src"
+private const val HILLSHADE_LAYER_ID = "ihaeri-hillshade-layer"
+
 private const val ROUTE_SOURCE_ID = "ihaeri-route-src"
 private const val ROUTE_CASING_LAYER_ID = "ihaeri-route-casing"
 private const val ROUTE_CORE_LAYER_ID = "ihaeri-route-core"
@@ -221,25 +227,36 @@ private enum class IhaeriMapStyle(
     val labelKa: String,
     val lightUrl: String,
     val darkUrl: String,
-    val isSatelliteHybrid: Boolean
+    val isSatelliteHybrid: Boolean,
+    val isReliefMode: Boolean = false
 ) {
     VECTOR(
         "ვექტორული",
         "https://tiles.openfreemap.org/styles/liberty",
         "https://tiles.openfreemap.org/styles/dark",
-        false
+        isSatelliteHybrid = false,
+        isReliefMode = false
+    ),
+    RELIEF(
+        "რელიეფი",
+        "https://tiles.openfreemap.org/styles/liberty",
+        "https://tiles.openfreemap.org/styles/dark",
+        isSatelliteHybrid = false,
+        isReliefMode = true
     ),
     SAT_VECTOR_HYBRID(
         "სატელიტი + ვექტორი",
         "https://tiles.openfreemap.org/styles/liberty",
         "https://tiles.openfreemap.org/styles/liberty",
-        true
+        isSatelliteHybrid = true,
+        isReliefMode = false
     ),
     CLEAN(
         "სუფთა",
         "https://tiles.openfreemap.org/styles/bright",
         "https://tiles.openfreemap.org/styles/dark",
-        false
+        isSatelliteHybrid = false,
+        isReliefMode = false
     );
 
     fun urlFor(isDark: Boolean): String = if (isDark) darkUrl else lightUrl
@@ -298,6 +315,136 @@ private fun loadIhaeriMapStyle(
             if (style.getLayer(SAT_LAYER_ID) == null) {
                 style.addLayerAt(RasterLayer(SAT_LAYER_ID, SAT_SOURCE_ID), 0)
             }
+        } else if (styleMode.isReliefMode) {
+            // Sculptural Topographic Relief Mode: crisp Esri Shaded Relief + Hillshade under razor-sharp vector roads, buildings & labels
+            val labelFg = if (isDark) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#0F172A")
+            val labelHalo = if (isDark) android.graphics.Color.parseColor("#E60F172A") else android.graphics.Color.parseColor("#F2FFFFFF")
+            style.layers.forEach { layer ->
+                val id = layer.id.lowercase()
+                when (layer) {
+                    is BackgroundLayer -> {
+                        layer.setProperties(PropertyFactory.visibility(Property.NONE))
+                    }
+                    is FillLayer -> {
+                        when {
+                            id.contains("building") -> layer.setProperties(
+                                PropertyFactory.fillColor(if (isDark) android.graphics.Color.parseColor("#1E293B") else android.graphics.Color.parseColor("#DCE4EE")),
+                                PropertyFactory.fillOutlineColor(if (isDark) android.graphics.Color.parseColor("#334155") else android.graphics.Color.parseColor("#94A3B8")),
+                                PropertyFactory.fillOpacity(0.88f)
+                            )
+                            id.contains("water") -> layer.setProperties(
+                                PropertyFactory.fillColor(android.graphics.Color.parseColor("#60B4F2")),
+                                PropertyFactory.fillOpacity(0.82f)
+                            )
+                            id.contains("park") || id.contains("wood") || id.contains("forest") || id.contains("grass") -> layer.setProperties(
+                                PropertyFactory.fillOpacity(0.35f)
+                            )
+                            else -> layer.setProperties(PropertyFactory.visibility(Property.NONE))
+                        }
+                    }
+                    is FillExtrusionLayer -> {
+                        layer.setProperties(
+                            PropertyFactory.fillExtrusionColor(if (isDark) android.graphics.Color.parseColor("#1E293B") else android.graphics.Color.parseColor("#D4DEE9")),
+                            PropertyFactory.fillExtrusionOpacity(0.82f)
+                        )
+                    }
+                    is SymbolLayer -> {
+                        layer.setProperties(
+                            PropertyFactory.textColor(labelFg),
+                            PropertyFactory.textHaloColor(labelHalo),
+                            PropertyFactory.textHaloWidth(2.0f)
+                        )
+                    }
+                }
+            }
+            if (style.getSource(RELIEF_SOURCE_ID) == null) {
+                val reliefTiles = TileSet(
+                    "2.2.0",
+                    "https://services.arcgisonline.com/arcgis/rest/services/World_Shaded_Relief/MapServer/tile/{z}/{y}/{x}"
+                ).apply {
+                    minZoom = 0f
+                    maxZoom = 13f
+                }
+                style.addSource(RasterSource(RELIEF_SOURCE_ID, reliefTiles, 256))
+            }
+            if (style.getLayer(RELIEF_LAYER_ID) == null) {
+                style.addLayerAt(RasterLayer(RELIEF_LAYER_ID, RELIEF_SOURCE_ID), 0)
+            }
+            if (style.getSource(HILLSHADE_SOURCE_ID) == null) {
+                val hillTiles = TileSet(
+                    "2.2.0",
+                    "https://services.arcgisonline.com/arcgis/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}"
+                ).apply {
+                    minZoom = 0f
+                    maxZoom = 14f
+                }
+                style.addSource(RasterSource(HILLSHADE_SOURCE_ID, hillTiles, 256))
+            }
+            if (style.getLayer(HILLSHADE_LAYER_ID) == null) {
+                style.addLayerAt(
+                    RasterLayer(HILLSHADE_LAYER_ID, HILLSHADE_SOURCE_ID).withProperties(
+                        PropertyFactory.rasterOpacity(0.42f)
+                    ),
+                    1
+                )
+            }
+        } else if (styleMode == IhaeriMapStyle.VECTOR && !isDark) {
+            // Sharpen default architectural vector map — crisp buildings, rich parks, bright water, subtle relief depth
+            style.layers.forEach { layer ->
+                val id = layer.id.lowercase()
+                when (layer) {
+                    is BackgroundLayer -> {
+                        layer.setProperties(PropertyFactory.backgroundColor(android.graphics.Color.parseColor("#EFF3F8")))
+                    }
+                    is FillLayer -> {
+                        when {
+                            id.contains("building") -> layer.setProperties(
+                                PropertyFactory.fillColor(android.graphics.Color.parseColor("#DCE4EE")),
+                                PropertyFactory.fillOutlineColor(android.graphics.Color.parseColor("#B2C2D4"))
+                            )
+                            id.contains("park") || id.contains("wood") || id.contains("forest") || id.contains("grass") || id.contains("green") -> layer.setProperties(
+                                PropertyFactory.fillColor(android.graphics.Color.parseColor("#BFE6C2"))
+                            )
+                            id.contains("water") -> layer.setProperties(
+                                PropertyFactory.fillColor(android.graphics.Color.parseColor("#72BEF6"))
+                            )
+                        }
+                    }
+                    is FillExtrusionLayer -> {
+                        layer.setProperties(
+                            PropertyFactory.fillExtrusionColor(android.graphics.Color.parseColor("#D4DEE9")),
+                            PropertyFactory.fillExtrusionOpacity(0.88f)
+                        )
+                    }
+                    is SymbolLayer -> {
+                        layer.setProperties(
+                            PropertyFactory.textHaloColor(android.graphics.Color.parseColor("#F5FFFFFF")),
+                            PropertyFactory.textHaloWidth(1.8f)
+                        )
+                    }
+                }
+            }
+            if (style.getSource(HILLSHADE_SOURCE_ID) == null) {
+                val hillTiles = TileSet(
+                    "2.2.0",
+                    "https://services.arcgisonline.com/arcgis/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}"
+                ).apply {
+                    minZoom = 0f
+                    maxZoom = 14f
+                }
+                style.addSource(RasterSource(HILLSHADE_SOURCE_ID, hillTiles, 256))
+            }
+            if (style.getLayer(HILLSHADE_LAYER_ID) == null) {
+                val firstLineLayer = style.layers.firstOrNull { it is LineLayer }
+                val hillLayer = RasterLayer(HILLSHADE_LAYER_ID, HILLSHADE_SOURCE_ID).withProperties(
+                    PropertyFactory.rasterOpacity(0.18f)
+                )
+                if (firstLineLayer != null) {
+                    style.addLayerBelow(hillLayer, firstLineLayer.id)
+                } else {
+                    style.addLayerAt(hillLayer, 1)
+                }
+            }
         }
 
         ensureOverlaySourcesAndLayers(style)
@@ -339,8 +486,8 @@ private fun ensureOverlaySourcesAndLayers(style: Style) {
         style.addLayer(
             LineLayer(BUS_ROUTE_GLOW_LAYER_ID, BUS_ROUTE_SOURCE_ID).withProperties(
                 PropertyFactory.lineColor(Expression.get("color")),
-                PropertyFactory.lineWidth(14f),
-                PropertyFactory.lineOpacity(0.24f),
+                PropertyFactory.lineWidth(11.5f),
+                PropertyFactory.lineOpacity(0.14f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -1375,6 +1522,8 @@ fun MapScreen(
     var searchedRouteEta by remember { mutableStateOf<RouteSearchEtaResult?>(null) }
     var selectedRouteDirIdx by remember { mutableIntStateOf(0) }
     var isLoadingRouteEta by remember { mutableStateOf(false) }
+    var searchedRouteVehicles by remember { mutableStateOf<List<LiveBusVehicle>>(emptyList()) }
+    var isSearchedVehicleApproaching by remember { mutableStateOf(true) }
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(autoFocusBusSearch) {
@@ -1385,7 +1534,7 @@ fun MapScreen(
         }
     }
 
-    // Live 1-second ticker & 15-second refresh while searched route ETA card is open
+    // Live 1-second ticker & uniform 5-second zero-cache refresh while searched route ETA card is open
     LaunchedEffect(searchedRouteEta?.route?.id) {
         val activeRouteId = searchedRouteEta?.route?.id ?: return@LaunchedEffect
         var tick = 0
@@ -1394,7 +1543,7 @@ fun MapScreen(
             nowEpochMs = System.currentTimeMillis()
             tick++
             val cur = searchedRouteEta
-            if (tick % 15 == 0 && cur != null) {
+            if (tick % 5 == 0 && cur != null) {
                 val refLat = state.userLatLon?.first ?: state.selectedStation?.lat ?: 41.7151
                 val refLon = state.userLatLon?.second ?: state.selectedStation?.lon ?: 44.7871
                 val updated = BusStopService.fetchRouteNearestStopEta(cur.route, refLat, refLon)
@@ -1405,6 +1554,38 @@ fun MapScreen(
                     nowEpochMs = now
                 }
             }
+        }
+    }
+
+    // Uniform 3-second live GPS tracking for ANY searched bus/minibus number (326, 304, 401, 476, 531, all routes!)
+    LaunchedEffect(searchedRouteEta?.route?.id, selectedRouteDirIdx) {
+        val cur = searchedRouteEta ?: run {
+            searchedRouteVehicles = emptyList()
+            return@LaunchedEffect
+        }
+        val dir = cur.directions.getOrNull(selectedRouteDirIdx) ?: cur.directions.firstOrNull() ?: return@LaunchedEffect
+        val probeArrival = dir.arrivals.firstOrNull() ?: LiveBusArrival(
+            shortName = cur.route.shortName,
+            colorHex = cur.colorHex,
+            headsignKa = dir.headsignKa,
+            isMinibus = cur.route.isMinibus,
+            realtime = true,
+            arrivalMinutes = 0,
+            scheduledMinutes = null,
+            patternSuffix = dir.patternSuffix
+        )
+        var prevDist: Int? = null
+        while (searchedRouteEta?.route?.id == cur.route.id) {
+            val vehicles = BusStopService.fetchLiveVehiclePositions(probeArrival, dir.nearestStop)
+            if (searchedRouteEta?.route?.id == cur.route.id) {
+                val closest = vehicles.firstOrNull()
+                if (closest != null) {
+                    isSearchedVehicleApproaching = prevDist == null || closest.distanceToUserStopM <= prevDist + 25
+                    prevDist = closest.distanceToUserStopM
+                }
+                searchedRouteVehicles = vehicles
+            }
+            delay(3_000L)
         }
     }
 
@@ -2129,7 +2310,7 @@ fun MapScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(IhaeriMapStyle.VECTOR, IhaeriMapStyle.SAT_VECTOR_HYBRID).forEach { mode ->
+                    listOf(IhaeriMapStyle.VECTOR, IhaeriMapStyle.RELIEF, IhaeriMapStyle.SAT_VECTOR_HYBRID).forEach { mode ->
                         val selected = activeStyle == mode
                         FilterChip(
                             selected = selected,
@@ -2416,13 +2597,26 @@ fun MapScreen(
                 val rColor = Color(sRouteEta.colorHex)
                 val dir = sRouteEta.directions.getOrNull(selectedRouteDirIdx) ?: sRouteEta.directions.firstOrNull()
                 val firstArr = dir?.arrivals?.firstOrNull()
-                val firstRemSec = if (dir != null && firstArr != null) {
+                val rawFirstRemSec = if (dir != null && firstArr != null) {
                     val k = arrivalKey(dir.nearestStop.stopId, firstArr)
                     val targetMs = arrivalTargets[k] ?: (dir.fetchedAtMs + firstArr.arrivalMinutes * 60_000L)
                     ((targetMs - nowEpochMs) / 1000L).coerceAtLeast(0L)
                 } else {
                     null
                 }
+                val closestSearchedVehicle = searchedRouteVehicles.firstOrNull()
+                val firstRemSec = if (rawFirstRemSec != null && firstArr != null) {
+                    BusStopService.computeFusedEtaSeconds(
+                        ttcRemainingSec = rawFirstRemSec,
+                        vehicleDistanceM = closestSearchedVehicle?.distanceToUserStopM,
+                        isMinibus = sRouteEta.route.isMinibus,
+                        isApproaching = isSearchedVehicleApproaching
+                    )
+                } else {
+                    rawFirstRemSec
+                }
+                val searchedGpsCorrected = rawFirstRemSec != null && firstRemSec != null &&
+                    firstRemSec + 20L < rawFirstRemSec
                 val walkMin = dir?.let { (it.walkDistanceM / 75.0).roundToInt().coerceAtLeast(1) }
                 Card(
                     shape = RoundedCornerShape(22.dp),
@@ -2623,6 +2817,17 @@ fun MapScreen(
                                         }
                                     }
 
+                                    if (closestSearchedVehicle != null) {
+                                        Text(
+                                            text = "📍 №${sRouteEta.route.shortName} ახლა: ${closestSearchedVehicle.nearestStopNameKa} (${formatDistKa(closestSearchedVehicle.distanceToUserStopM.toDouble())})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = VeloColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
                                     // Upcoming next buses
                                     if (dir.arrivals.size > 1) {
                                         val nextTexts = dir.arrivals.drop(1).map { a ->
@@ -2640,7 +2845,12 @@ fun MapScreen(
 
                                     if (firstRemSec != null && dir.walkDistanceM in 10..2500) {
                                         Text(
-                                            text = BusStopService.formatHomeDepartureAdviceKa(firstRemSec, dir.walkDistanceM),
+                                            text = BusStopService.formatHomeDepartureAdviceKa(
+                                                remainingSec = firstRemSec,
+                                                walkDistanceM = dir.walkDistanceM,
+                                                isMinibus = sRouteEta.route.isMinibus,
+                                                vehicleDistanceM = closestSearchedVehicle?.distanceToUserStopM
+                                            ) + if (searchedGpsCorrected) " • ⚡ GPS" else "",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = Color(0xFF059669)
@@ -3320,7 +3530,8 @@ fun MapScreen(
                                             activeTracked.patternSuffix == arrival.patternSuffix
                                         val k = arrivalKey(busStop.stopId, arrival)
                                         val targetMs = arrivalTargets[k] ?: ((busStop.fetchedAtMs.takeIf { it > 0L } ?: nowEpochMs) + arrival.arrivalMinutes * 60_000L)
-                                        val remSec = ((targetMs - nowEpochMs) / 1000L).coerceAtLeast(0L)
+                                        val rawRemSec = ((targetMs - nowEpochMs) / 1000L).coerceAtLeast(0L)
+                                        val remSec = if (isRowTracked && fusedTrackedRemainingSec != null) fusedTrackedRemainingSec else rawRemSec
                                         val countdownText = BusStopService.formatRemainingSecondsKa(
                                             remainingSec = remSec,
                                             isRealtime = arrival.realtime
