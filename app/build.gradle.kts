@@ -12,8 +12,8 @@ android {
         applicationId = "ge.veloair.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 54
-        versionName = "4.7.4"
+        versionCode = 55
+        versionName = "4.7.5"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

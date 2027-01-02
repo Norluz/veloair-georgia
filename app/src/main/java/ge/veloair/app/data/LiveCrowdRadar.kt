@@ -8,6 +8,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.time.DayOfWeek
+import java.time.ZonedDateTime
 import java.util.UUID
 
 enum class CrowdLevel(
@@ -189,10 +190,27 @@ object LiveCrowdRadar {
         weather: WeatherSnapshot?,
         aqiScore: Int?,
         liveUsers: Int = 0
+    ): ParkBusyness = estimateParkBusynessForTime(
+        spot = spot,
+        weather = weather,
+        aqiScore = aqiScore,
+        liveUsers = liveUsers,
+        now = nowGeorgia()
+    )
+
+    internal fun estimateParkBusynessForTime(
+        spot: WalkingSpot,
+        weather: WeatherSnapshot?,
+        aqiScore: Int?,
+        liveUsers: Int = 0,
+        now: ZonedDateTime
     ): ParkBusyness {
-        val now = nowGeorgia()
         val hour = now.hour
+        val month = now.monthValue
         val isWeekend = now.dayOfWeek == DayOfWeek.SATURDAY || now.dayOfWeek == DayOfWeek.SUNDAY
+        val isWinter = month in listOf(12, 1, 2)
+        val isShoulderCold = month in listOf(3, 11)
+        val isSummer = month in listOf(6, 7, 8)
 
         val basePopularity = when {
             spot.id.contains("lisi") || spot.id.contains("vake") || spot.id.contains("turtle") -> 10
@@ -202,38 +220,69 @@ object LiveCrowdRadar {
         }
 
         val timeBase = when (hour) {
-            in 0..6 -> 12
-            in 7..10 -> 36
-            in 11..15 -> 49
-            in 16..20 -> 72
-            else -> 31
+            in 0..6 -> 6
+            in 7..8 -> 22
+            in 9..10 -> 34
+            in 11..13 -> 44
+            in 14..16 -> 54
+            in 17..18 -> 64
+            19 -> 50
+            20 -> 34
+            21 -> 22
+            else -> 12
         }
 
-        var pct = timeBase + basePopularity
-        if (isWeekend && hour in 11..20) pct += 14
-
-        val rainNow = (weather?.rainNext3hMm ?: 0.0) >= 1.5
         val tempC = weather?.temperatureC
         val wind = weather?.windKmh ?: 0.0
+        val rainOrSnow = (weather?.rainNext3hMm ?: 0.0) >= 1.5 || (weather?.weatherCode ?: 0) in 51..99
+
+        var pct = timeBase + basePopularity
+        if (isWinter) {
+            pct -= 16
+            if (hour >= 19) pct -= 14
+        } else if (isShoulderCold) {
+            pct -= 6
+            if (hour >= 20) pct -= 8
+        } else if (isSummer) {
+            if (hour in 19..21) pct += 18
+            if (hour in 12..15 && tempC != null && tempC >= 30.0) pct -= 18
+        }
+
         val weatherNote = when {
-            rainNow -> {
-                pct -= 32
-                "წვიმის გამო ნაკლები ხალხია"
+            rainOrSnow -> {
+                pct -= 34
+                "ნალექის გამო პარკი თითქმის ცარიელია"
             }
-            tempC != null && tempC < 4.0 -> {
+            tempC != null && tempC <= 1.0 -> {
+                pct -= 28
+                "ყინვის (${tempC.toInt()}°C) გამო ძალიან ცოტა ხალხია"
+            }
+            tempC != null && tempC < 6.0 -> {
+                pct -= 22
+                "სიცივის (${tempC.toInt()}°C) გამო მშვიდი გარემოა"
+            }
+            tempC != null && tempC >= 33.0 && hour in 11..17 -> {
+                pct -= 18
+                "სიცხის (${tempC.toInt()}°C) გამო დაბალი აქტივობაა"
+            }
+            wind >= 25.0 -> {
                 pct -= 14
-                "სიცივის გამო მშვიდი გარემოა"
-            }
-            wind >= 28.0 -> {
-                pct -= 10
                 "ქარის გამო დაბალი აქტივობაა"
             }
-            tempC != null && tempC in 14.0..26.0 -> {
-                pct += 8
+            tempC != null && tempC < 11.0 -> {
+                pct -= 10
+                "გრილი ამინდია (${tempC.toInt()}°C)"
+            }
+            tempC != null && tempC in 16.0..26.0 -> {
+                pct += 10
                 "სასიამოვნო ამინდი იზიდავს სტუმრებს"
             }
             else -> "სტაბილური ამინდი"
         }
+
+        val weekendActiveWindow = if (isWinter) hour in 11..17 else hour in 11..20
+        val weekendBoost = if (isWeekend && weekendActiveWindow && !rainOrSnow && (tempC == null || tempC >= 5.0)) 10 else 0
+        pct += weekendBoost
 
         if (aqiScore != null && aqiScore < 45) pct -= 12
         if (liveUsers > 0) pct += (liveUsers * 3).coerceAtMost(15)
@@ -250,19 +299,31 @@ object LiveCrowdRadar {
             CrowdLevel.BUSY -> "დატვირთული"
         }
         val timeNote = when {
-            isWeekend && hour in 11..20 -> "შაბათ-კვირის აქტივობა"
-            hour in 16..20 -> "საღამოს პიკი"
-            hour in 7..10 -> "დილის ვარჯიშის საათი"
-            hour in 11..15 -> "დღის საათები"
-            else -> "მშვიდი საათები"
+            isWinter && hour >= 19 -> "ზამთრის საღამო"
+            hour in 0..6 || hour >= 22 -> "ღამის საათები"
+            weekendBoost > 0 -> "შაბათ-კვირის აქტივობა"
+            isSummer && hour in 19..21 -> "ზაფხულის საღამოს პიკი"
+            !isWinter && hour in 17..19 -> "საღამოს პიკი"
+            hour in 7..10 -> "დილის საათები"
+            hour in 11..16 -> "დღის საათები"
+            else -> "საღამოს საათები"
         }
-        val detail = "$timeNote • $weatherNote"
-        val peakHours = if (isWeekend) "პიკი: 13:00–19:30" else "პიკი: 17:00–20:00"
+        val sourceNote = if (liveUsers > 0) {
+            "შეფასება (სეზონი/ამინდი) + $liveUsers ლაივ"
+        } else {
+            "შეფასებითი (საათი, სეზონი, ამინდი)"
+        }
+        val detail = "$timeNote • $weatherNote\n📊 $sourceNote"
+        val peakHours = when {
+            isWinter -> if (isWeekend) "პიკი: 12:30–16:30" else "პიკი: 13:00–16:30"
+            isSummer -> "პიკი: 19:00–22:00"
+            else -> if (isWeekend) "პიკი: 13:00–19:30" else "პიკი: 17:00–20:00"
+        }
 
         return ParkBusyness(
             percent = clamped,
             level = level,
-            shortBadgeKa = "${level.emoji} $clamped% • $shortLabel",
+            shortBadgeKa = "${level.emoji} ~$clamped% • $shortLabel",
             detailKa = detail,
             peakHoursKa = peakHours
         )

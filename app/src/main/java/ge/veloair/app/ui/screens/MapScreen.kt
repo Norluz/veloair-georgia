@@ -664,7 +664,8 @@ private fun syncMapOverlays(
     userContextMode: UserContextMode,
     activeRoute: ComputedRoute?,
     isNavigating: Boolean,
-    isTrackingBusOnMap: Boolean
+    isTrackingBusOnMap: Boolean,
+    suppressCustomPin: Boolean = false
 ) {
     if (!style.isFullyLoaded) return
     ensureOverlaySourcesAndLayers(style)
@@ -749,9 +750,9 @@ private fun syncMapOverlays(
             )
             val shortWord = busy.level.labelKa.substringBefore(" ")
             val badgeLabel = if (zoomedIn) {
-                "🌳 ${busy.level.emoji} ${busy.percent}% $shortWord"
+                "🌳 ${busy.level.emoji} ~${busy.percent}% $shortWord"
             } else {
-                "🌳 ${busy.percent}%"
+                "🌳 ~${busy.percent}%"
             }
             val borderArgb = busy.level.colorHex.toInt()
             val iconId = "park_${park.id}_${if (zoomedIn) "z" else "c"}_${busy.percent}_${busy.level.name}"
@@ -862,9 +863,9 @@ private fun syncMapOverlays(
     style.getSourceAs<GeoJsonSource>(STATIONS_SOURCE_ID)
         ?.setGeoJson(FeatureCollection.fromFeatures(stationFeatures))
 
-    // 6. Custom tapped / searched building pin (hidden in transit focus mode)
+    // 6. Custom tapped / searched building pin (hidden in transit focus mode or when inspecting a park pill)
     val customFeatures = mutableListOf<Feature>()
-    if (tappedPointEstimate != null && !isNavigating && !focusTransit) {
+    if (tappedPointEstimate != null && !suppressCustomPin && !isNavigating && !focusTransit) {
         val usAqi = UsAqiCalculator.computeForPollutants(tappedPointEstimate.estimatedPollutants)
         val fillColor = usAqi.category.badgeBgHex.toInt()
         val textColor = usAqi.category.onBannerHex.toInt()
@@ -1622,7 +1623,8 @@ fun MapScreen(
         activeRoute,
         isNavigating,
         isTrackingBusOnMap,
-        focusedBusStop
+        focusedBusStop,
+        focusedParkBusyness
     ) {
         val map = mapLibreRef ?: return@LaunchedEffect
         map.getStyle { style ->
@@ -1650,7 +1652,8 @@ fun MapScreen(
                 userContextMode = state.userContextMode,
                 activeRoute = activeRoute,
                 isNavigating = isNavigating,
-                isTrackingBusOnMap = isTrackingBusOnMap
+                isTrackingBusOnMap = isTrackingBusOnMap,
+                suppressCustomPin = focusedParkBusyness != null
             )
         }
     }
@@ -4316,11 +4319,13 @@ fun MapScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "👥 დატვირთულობა: ${parkBusy.percent}% • ${parkBusy.level.labelKa}",
+                                            text = "👥 სავარაუდო დატვირთულობა: ~${parkBusy.percent}% • ${parkBusy.level.labelKa}",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = busyColor
+                                            color = busyColor,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = parkBusy.peakHoursKa,
                                             style = MaterialTheme.typography.labelSmall,

@@ -5,6 +5,7 @@ import ge.veloair.app.data.AirInterpolator
 import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.AqiLevel
 import ge.veloair.app.data.BusStopService
+import ge.veloair.app.data.CrowdLevel
 import ge.veloair.app.data.CyclingAdvisor
 import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.GeorgianWalkingSpots
@@ -29,6 +30,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class SecurityAndResilienceTest {
 
@@ -871,5 +874,72 @@ class SecurityAndResilienceTest {
 
         // +0h MUST return live ground reading directly
         assertEquals(56, UsAqiCalculator.calibrateForecastAqi(98, 56, 98, hoursAhead = 0))
+    }
+
+    @Test
+    fun parkBusynessModelReflectsSeasonDarknessAndTemperature() {
+        val mziuri = GeorgianWalkingSpots.parksAndZones.first { it.id.contains("mziuri") }
+        val tbilisi = ZoneId.of("Asia/Tbilisi")
+
+        val winterNight = ZonedDateTime.of(2027, 1, 2, 20, 17, 0, 0, tbilisi) // Saturday night
+        val coldClear = WeatherSnapshot(
+            temperatureC = 3.0,
+            feelsLikeC = 1.0,
+            humidityPct = 82,
+            windKmh = 5.0,
+            weatherCode = 0,
+            conditionKa = "მოწმენდილი",
+            tempDeltaNext3h = 0.0,
+            tempDeltaPast3h = 0.0,
+            rainNext3hMm = 0.0,
+            observedAtKa = "20:15"
+        )
+        val winterResult = LiveCrowdRadar.estimateParkBusynessForTime(
+            spot = mziuri,
+            weather = coldClear,
+            aqiScore = 82,
+            liveUsers = 0,
+            now = winterNight
+        )
+        assertEquals(CrowdLevel.QUIET, winterResult.level)
+        assertTrue("Expected winter night <= 25%, got ${winterResult.percent}%", winterResult.percent <= 25)
+        assertFalse(winterResult.detailKa.contains("შაბათ-კვირის აქტივობა"))
+        assertTrue(winterResult.detailKa.contains("შეფასებითი"))
+        assertTrue(winterResult.peakHoursKa.contains("16:30"))
+
+        val warmSpringEvening = ZonedDateTime.of(2027, 5, 15, 18, 30, 0, 0, tbilisi) // Saturday
+        val pleasant = coldClear.copy(temperatureC = 22.0, feelsLikeC = 22.0, weatherCode = 1)
+        val springResult = LiveCrowdRadar.estimateParkBusynessForTime(
+            spot = mziuri,
+            weather = pleasant,
+            aqiScore = 85,
+            liveUsers = 0,
+            now = warmSpringEvening
+        )
+        assertEquals(CrowdLevel.BUSY, springResult.level)
+        assertTrue("Expected warm spring Saturday >= 75%, got ${springResult.percent}%", springResult.percent >= 75)
+
+        val heavyRain = pleasant.copy(weatherCode = 63, rainNext3hMm = 6.0)
+        val rainyResult = LiveCrowdRadar.estimateParkBusynessForTime(
+            spot = mziuri,
+            weather = heavyRain,
+            aqiScore = 85,
+            liveUsers = 0,
+            now = warmSpringEvening
+        )
+        assertTrue(
+            "Expected rain drop >= 25 pts: spring=${springResult.percent}, rain=${rainyResult.percent}",
+            springResult.percent - rainyResult.percent >= 25
+        )
+
+        val summerEvening = ZonedDateTime.of(2027, 7, 15, 20, 0, 0, 0, tbilisi)
+        val summerResult = LiveCrowdRadar.estimateParkBusynessForTime(
+            spot = mziuri,
+            weather = pleasant,
+            aqiScore = 85,
+            liveUsers = 0,
+            now = summerEvening
+        )
+        assertTrue(summerResult.peakHoursKa.contains("22:00"))
     }
 }
