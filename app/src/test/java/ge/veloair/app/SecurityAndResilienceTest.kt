@@ -686,4 +686,68 @@ class SecurityAndResilienceTest {
         assertTrue(pats[0].second.contains("პოლიტკოვსკაიას"))
         assertTrue(pats[1].second.contains("ბარათაშვილის"))
     }
+
+    @Test
+    fun monotonicPolylineProjectionPreventsBusRollbackAndFollowsCorners() {
+        // Build an L-shaped route: East ~200m, then North ~200m
+        val p0 = 41.7200 to 44.7400
+        val p1 = 41.7200 to 44.7424 // ~199m East at lat 41.72
+        val p2 = 41.7218 to 44.7424 // ~200m North
+        val lRoute = listOf(p0, p1, p2)
+
+        // Noisy point ~12m north of the East leg near midpoint (~100m along)
+        val noisyProj = BusStopService.projectOntoRoutePolyline(
+            lat = 41.72011,
+            lon = 44.7412,
+            polyline = lRoute,
+            minProgressMeters = 80.0,
+            headingDeg = 90.0
+        )
+        assertTrue(noisyProj != null)
+        assertEquals(41.7200, noisyProj!!.lat, 0.00005)
+        assertTrue("Expected cross-track ~12m, got ${noisyProj.crossTrackMeters}", noisyProj.crossTrackMeters in 8.0..18.0)
+        assertTrue("Expected along ~100m, got ${noisyProj.distanceAlongMeters}", noisyProj.distanceAlongMeters in 85.0..115.0)
+        assertTrue("Expected east bearing ~90°, got ${noisyProj.bearingDeg}", noisyProj.bearingDeg in 80.0..100.0)
+
+        // Anti-rollback monotonic progress guard
+        assertEquals(300.0, BusStopService.resolveMonotonicProgress(300.0, 260.0), 0.01) // blocks 40m backward slip
+        assertEquals(345.0, BusStopService.resolveMonotonicProgress(300.0, 345.0), 0.01) // allows forward move
+        assertEquals(40.0, BusStopService.resolveMonotonicProgress(1200.0, 40.0), 0.01)  // allows full trip restart
+
+        // Curve-following corner point (~199m lands right on p1, NOT cutting diagonally)
+        val cornerLenM = ge.veloair.app.data.AirInterpolator.haversineKm(p0.first, p0.second, p1.first, p1.second) * 1000.0
+        val cornerPt = BusStopService.pointAtDistanceAlongPolyline(lRoute, cornerLenM)
+        assertEquals(p1.first, cornerPt.first, 0.00005)
+        assertEquals(p1.second, cornerPt.second, 0.00005)
+    }
+
+    @Test
+    fun alertCooldownPrevents3MinuteForecastSpamWhileAllowingRealChanges() {
+        val now = 1_700_000_000_000L
+        val min = 60L * 1000L
+        val hour = 60L * min
+
+        // Forecast temperature drop: suppressed at 3 min & 2 hours, allowed after 4 hours
+        assertTrue(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("temp_forecast_drop", "temp_forecast_drop", now - 3 * min, now))
+        assertTrue(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("temp_forecast_drop", "temp_forecast_drop", now - 2 * hour, now))
+        assertFalse(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("temp_forecast_drop", "temp_forecast_drop", now - 4 * hour - min, now))
+
+        // Wind & rain forecasts: suppressed at 1 hour, allowed after 3 hours
+        assertTrue(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("wind_high", "wind_high", now - hour, now))
+        assertFalse(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("wind_high", "wind_high", now - 3 * hour - min, now))
+        assertTrue(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("rain_forecast", "rain_forecast", now - hour, now))
+        assertFalse(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("rain_forecast", "rain_forecast", now - 3 * hour - min, now))
+
+        // High AQI alert: suppressed at 30 min, allowed after 2 hours
+        assertTrue(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("aqi_high_GPS_120", "aqi_high_GPS_120", now - 30 * min, now))
+        assertFalse(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("aqi_high_GPS_120", "aqi_high_GPS_120", now - 2 * hour - min, now))
+
+        // Air score unchanged: suppressed at 30 min, allowed at 61 min
+        assertTrue(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("aqi_score_GPS_55", "aqi_score_GPS_55", now - 30 * min, now))
+        assertFalse(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("aqi_score_GPS_55", "aqi_score_GPS_55", now - 61 * min, now))
+
+        // Air score genuinely changed: suppressed at 2 min (anti-jitter), allowed at 6 min
+        assertTrue(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("aqi_score_GPS_72", "aqi_score_GPS_55", now - 2 * min, now))
+        assertFalse(ge.veloair.app.data.AlertPreferences.shouldSuppressAlert("aqi_score_GPS_72", "aqi_score_GPS_55", now - 6 * min, now))
+    }
 }

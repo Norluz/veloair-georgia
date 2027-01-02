@@ -80,6 +80,14 @@ data class RouteDirectionEta(
     val routeStops: List<BusStopInfo> = emptyList()
 )
 
+data class PolylineProjection(
+    val lat: Double,
+    val lon: Double,
+    val distanceAlongMeters: Double,
+    val crossTrackMeters: Double,
+    val bearingDeg: Double
+)
+
 data class RouteSearchEtaResult(
     val route: TtcRouteRef,
     val colorHex: Long,
@@ -236,6 +244,121 @@ object BusStopService {
         return if (SafeHttpClient.isValidGeoCoord(curLat, curLon)) curLat to curLon else lat to lon
     }
 
+    internal fun projectOntoRoutePolyline(
+        lat: Double,
+        lon: Double,
+        polyline: List<Pair<Double, Double>>,
+        minProgressMeters: Double? = null,
+        headingDeg: Double? = null
+    ): PolylineProjection? {
+        if (polyline.size < 2 || !SafeHttpClient.isValidGeoCoord(lat, lon)) return null
+        val cosLat = kotlin.math.cos(Math.toRadians(lat)).coerceAtLeast(0.1)
+        val metersPerDegLat = 111_320.0
+        val metersPerDegLon = metersPerDegLat * cosLat
+
+        var cumMeters = 0.0
+        var bestProj: PolylineProjection? = null
+        var bestCost = Double.MAX_VALUE
+
+        for (i in 0 until polyline.lastIndex) {
+            val a = polyline[i]
+            val b = polyline[i + 1]
+            val segLenM = AirInterpolator.haversineKm(a.first, a.second, b.first, b.second) * 1000.0
+            if (segLenM <= 0.05) continue
+
+            val ax = (a.second - lon) * metersPerDegLon
+            val ay = (a.first - lat) * metersPerDegLat
+            val bx = (b.second - lon) * metersPerDegLon
+            val by = (b.first - lat) * metersPerDegLat
+            val abx = bx - ax
+            val aby = by - ay
+            val abLenSq = abx * abx + aby * aby
+            val t = if (abLenSq > 1e-9) {
+                ((-ax * abx - ay * aby) / abLenSq).coerceIn(0.0, 1.0)
+            } else {
+                0.0
+            }
+            val projX = ax + abx * t
+            val projY = ay + aby * t
+            val crossTrackM = kotlin.math.hypot(projX, projY)
+            val alongM = cumMeters + segLenM * t
+            val bearing = RouteNavigator.bearingDegrees(a.first, a.second, b.first, b.second).toDouble()
+
+            var cost = crossTrackM
+            if (headingDeg != null && !headingDeg.isNaN()) {
+                val rawDiff = kotlin.math.abs(((headingDeg - bearing + 540.0) % 360.0) - 180.0)
+                if (rawDiff > 85.0) {
+                    cost += 140.0
+                }
+            }
+            if (minProgressMeters != null) {
+                if (alongM < minProgressMeters - 25.0) {
+                    cost += 60.0
+                } else if (alongM in (minProgressMeters - 10.0)..(minProgressMeters + 450.0)) {
+                    cost = (cost - 15.0).coerceAtLeast(0.0)
+                }
+            }
+
+            if (cost < bestCost) {
+                bestCost = cost
+                val pLat = a.first + (b.first - a.first) * t
+                val pLon = a.second + (b.second - a.second) * t
+                if (SafeHttpClient.isValidGeoCoord(pLat, pLon)) {
+                    bestProj = PolylineProjection(
+                        lat = pLat,
+                        lon = pLon,
+                        distanceAlongMeters = alongM,
+                        crossTrackMeters = crossTrackM,
+                        bearingDeg = bearing
+                    )
+                }
+            }
+            cumMeters += segLenM
+        }
+
+        return bestProj?.takeIf { it.crossTrackMeters <= 90.0 }
+    }
+
+    internal fun pointAtDistanceAlongPolyline(
+        polyline: List<Pair<Double, Double>>,
+        distanceMeters: Double
+    ): Pair<Double, Double> {
+        if (polyline.isEmpty()) return 0.0 to 0.0
+        if (polyline.size == 1 || distanceMeters <= 0.0) return polyline.first()
+
+        var remaining = distanceMeters
+        for (i in 0 until polyline.lastIndex) {
+            val a = polyline[i]
+            val b = polyline[i + 1]
+            val segLenM = AirInterpolator.haversineKm(a.first, a.second, b.first, b.second) * 1000.0
+            if (segLenM <= 0.05) continue
+            if (remaining <= segLenM) {
+                val t = (remaining / segLenM).coerceIn(0.0, 1.0)
+                val outLat = a.first + (b.first - a.first) * t
+                val outLon = a.second + (b.second - a.second) * t
+                return if (SafeHttpClient.isValidGeoCoord(outLat, outLon)) outLat to outLon else a
+            }
+            remaining -= segLenM
+        }
+        return polyline.last()
+    }
+
+    internal fun resolveMonotonicProgress(
+        prevMaxMeters: Double?,
+        candidateMeters: Double
+    ): Double {
+        if (prevMaxMeters == null) return candidateMeters.coerceAtLeast(0.0)
+        if (candidateMeters >= prevMaxMeters) return candidateMeters
+        val rollback = prevMaxMeters - candidateMeters
+        return if (rollback > 400.0) {
+            // Bus finished route and restarted from origin
+            candidateMeters.coerceAtLeast(0.0)
+        } else {
+            // Block ALL backward slipping from GPS jitter or stale TTC server responses
+            prevMaxMeters
+        }
+    }
+
     fun formatHomeDepartureAdviceKa(
         remainingSec: Long,
         walkDistanceM: Int,
@@ -273,7 +396,7 @@ object BusStopService {
                 .get()
                 .header("X-Api-Key", TTC_API_KEY)
                 .header("Accept", "application/json")
-                .header("User-Agent", "ihaeri/4.7.0 (Android)")
+                .header("User-Agent", "ihaeri/4.7.1 (Android)")
             if (noCache) {
                 builder
                     .header("Cache-Control", "no-cache, no-store, must-revalidate")

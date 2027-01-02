@@ -428,9 +428,8 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 emptyList()
             }
 
-            val freshAlert = alerts.firstOrNull { !alertPrefs.wasAlertShownRecently(it.id) }
+            val freshAlert = alerts.firstOrNull { alertPrefs.tryAcquireAlertSlot(it.id) }
             if (freshAlert != null) {
-                alertPrefs.markAlertShown(freshAlert.id)
                 AlertSoundManager.play(getApplication(), settings.soundPreset)
                 VeloNotificationHelper.showSystemNotification(getApplication(), freshAlert)
             }

@@ -1353,9 +1353,9 @@ fun MapScreen(
 
         val routeStopsForMatch = activeBundle?.stops.orEmpty()
         var prevClosestDistM: Int? = null
-        val rawStateById = HashMap<String, Triple<Double, Double, Long>>()
+        val maxProgressById = HashMap<String, Double>()
+        val prevProgressById = HashMap<String, Double>()
         val prevAnimById = HashMap<String, Pair<Double, Double>>()
-        var pollIndex = 0
 
         while (true) {
             val currentStop = latestFocusedBusStop ?: break
@@ -1375,37 +1375,53 @@ fun MapScreen(
                 }
                 prevClosestDistM = rawDistM
 
-                val nowMs = System.currentTimeMillis()
                 val activePoly = trackedRoutePolyline
+                val targetProgressList = ArrayList<Double?>(fresh.size)
                 val targetVehicles = fresh.mapIndexed { idx, v ->
                     val key = v.vehicleId.ifBlank { "${v.shortName}_$idx" }
-                    val prevRaw = rawStateById[key]
-                    val movedM = if (prevRaw != null) {
-                        AirInterpolator.haversineKm(prevRaw.first, prevRaw.second, v.lat, v.lon) * 1000.0
-                    } else {
-                        999.0
-                    }
-                    if (prevRaw != null && movedM <= 4.0 &&
-                        isTrackingBusOnMap && activePoly.size >= 2 &&
-                        v.isActiveInTrip && (v.stopsAway?.let { it > 0 } ?: true)
-                    ) {
-                        val staleSec = ((nowMs - prevRaw.third) / 1000.0).coerceIn(0.0, 11.0)
-                        val advanceM = staleSec * (if (arr.isMinibus) 6.5 else 5.0)
-                        val (projLat, projLon) = BusStopService.extrapolateAlongPolyline(
+                    val prevAnim = prevAnimById[key]
+
+                    if (activePoly.size >= 2 && v.isActiveInTrip) {
+                        val proj = BusStopService.projectOntoRoutePolyline(
                             lat = v.lat,
                             lon = v.lon,
                             polyline = activePoly,
-                            advanceMeters = advanceM
+                            minProgressMeters = maxProgressById[key],
+                            headingDeg = if (v.hasHeading) v.heading.toDouble() else null
                         )
-                        val projDistM = (AirInterpolator.haversineKm(projLat, projLon, currentStop.lat, currentStop.lon) * 1000.0).roundToInt()
-                        if (projDistM <= v.distanceToUserStopM + 15) {
-                            v.copy(lat = projLat, lon = projLon, distanceToUserStopM = projDistM)
+                        if (proj != null && proj.crossTrackMeters <= 75.0) {
+                            val monotonicDist = BusStopService.resolveMonotonicProgress(
+                                prevMaxMeters = maxProgressById[key],
+                                candidateMeters = proj.distanceAlongMeters
+                            )
+                            maxProgressById[key] = monotonicDist
+                            val (snappedLat, snappedLon) = BusStopService.pointAtDistanceAlongPolyline(activePoly, monotonicDist)
+                            val snappedDistM = (AirInterpolator.haversineKm(snappedLat, snappedLon, currentStop.lat, currentStop.lon) * 1000.0).roundToInt()
+                            targetProgressList.add(monotonicDist)
+                            v.copy(
+                                lat = snappedLat,
+                                lon = snappedLon,
+                                distanceToUserStopM = snappedDistM
+                            )
+                        } else {
+                            targetProgressList.add(null)
+                            if (prevAnim != null &&
+                                AirInterpolator.haversineKm(prevAnim.first, prevAnim.second, v.lat, v.lon) * 1000.0 < 6.0
+                            ) {
+                                v.copy(lat = prevAnim.first, lon = prevAnim.second)
+                            } else {
+                                v
+                            }
+                        }
+                    } else {
+                        targetProgressList.add(null)
+                        if (prevAnim != null &&
+                            AirInterpolator.haversineKm(prevAnim.first, prevAnim.second, v.lat, v.lon) * 1000.0 < 6.0
+                        ) {
+                            v.copy(lat = prevAnim.first, lon = prevAnim.second)
                         } else {
                             v
                         }
-                    } else {
-                        rawStateById[key] = Triple(v.lat, v.lon, nowMs)
-                        v
                     }
                 }
 
@@ -1413,7 +1429,9 @@ fun MapScreen(
                     didInitialFrame = true
                     animatedLiveVehicles = targetVehicles
                     targetVehicles.forEachIndexed { idx, v ->
-                        prevAnimById[v.vehicleId.ifBlank { "${v.shortName}_$idx" }] = v.lat to v.lon
+                        val key = v.vehicleId.ifBlank { "${v.shortName}_$idx" }
+                        prevAnimById[key] = v.lat to v.lon
+                        targetProgressList[idx]?.let { prevProgressById[key] = it }
                     }
                     val firstActive = targetVehicles.firstOrNull { it.isActiveInTrip }
                     if (firstActive != null) {
@@ -1431,31 +1449,62 @@ fun MapScreen(
                             v.lat to v.lon
                         }
                     }
+                    val startProgs = targetVehicles.mapIndexed { idx, v ->
+                        val key = v.vehicleId.ifBlank { "${v.shortName}_$idx" }
+                        prevProgressById[key]
+                    }
                     val needsAnim = targetVehicles.indices.any { i ->
-                        startCoords[i].first != targetVehicles[i].lat || startCoords[i].second != targetVehicles[i].lon
+                        val sP = startProgs[i]
+                        val tP = targetProgressList[i]
+                        if (activePoly.size >= 2 && sP != null && tP != null) {
+                            tP > sP + 1.5 && (tP - sP) < 900.0
+                        } else {
+                            val dM = AirInterpolator.haversineKm(
+                                startCoords[i].first, startCoords[i].second,
+                                targetVehicles[i].lat, targetVehicles[i].lon
+                            ) * 1000.0
+                            dM > 1.5 && dM < 900.0
+                        }
                     }
                     if (needsAnim) {
-                        val steps = 12
+                        val steps = 16
                         for (s in 1..steps) {
                             val t = s.toDouble() / steps
                             animatedLiveVehicles = targetVehicles.mapIndexed { i, v ->
-                                v.copy(
-                                    lat = startCoords[i].first + (v.lat - startCoords[i].first) * t,
-                                    lon = startCoords[i].second + (v.lon - startCoords[i].second) * t
-                                )
+                                val sP = startProgs[i]
+                                val tP = targetProgressList[i]
+                                if (activePoly.size >= 2 && sP != null && tP != null && tP > sP + 1.5 && (tP - sP) < 900.0) {
+                                    val curDist = sP + (tP - sP) * t
+                                    val (cLat, cLon) = BusStopService.pointAtDistanceAlongPolyline(activePoly, curDist)
+                                    v.copy(lat = cLat, lon = cLon)
+                                } else if (startCoords[i].first != v.lat || startCoords[i].second != v.lon) {
+                                    val dM = AirInterpolator.haversineKm(startCoords[i].first, startCoords[i].second, v.lat, v.lon) * 1000.0
+                                    if (dM < 900.0) {
+                                        v.copy(
+                                            lat = startCoords[i].first + (v.lat - startCoords[i].first) * t,
+                                            lon = startCoords[i].second + (v.lon - startCoords[i].second) * t
+                                        )
+                                    } else {
+                                        v
+                                    }
+                                } else {
+                                    v
+                                }
                             }
-                            delay(50L)
+                            delay(60L)
                         }
                     } else {
                         animatedLiveVehicles = targetVehicles
                     }
                     targetVehicles.forEachIndexed { idx, v ->
-                        prevAnimById[v.vehicleId.ifBlank { "${v.shortName}_$idx" }] = v.lat to v.lon
+                        val key = v.vehicleId.ifBlank { "${v.shortName}_$idx" }
+                        prevAnimById[key] = v.lat to v.lon
+                        targetProgressList[idx]?.let { prevProgressById[key] = it }
                     }
                     if (isTrackingBusOnMap && autoFollowLiveBus) {
                         val followTarget = targetVehicles.firstOrNull { it.isActiveInTrip }
                         if (followTarget != null) {
-                            animateCameraTo(followTarget.lat, followTarget.lon, zoom = null, durationMs = 350)
+                            animateCameraTo(followTarget.lat, followTarget.lon, zoom = null, durationMs = 450)
                         }
                     }
                 }
@@ -1466,8 +1515,7 @@ fun MapScreen(
                     frameRoutePolyline(trackedRoutePolyline)
                 }
             }
-            pollIndex++
-            delay(if (isTrackingBusOnMap) 2_000L else 6_000L)
+            delay(if (isTrackingBusOnMap) 1_600L else 6_000L)
         }
     }
 

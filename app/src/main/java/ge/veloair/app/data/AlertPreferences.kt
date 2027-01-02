@@ -96,20 +96,53 @@ class AlertPreferences(context: Context) {
     }
 
     fun wasAlertShownRecently(alertId: String): Boolean {
-        val lastId = prefs.getString(KEY_LAST_ALERT_ID, null)
-        val lastTime = prefs.getLong(KEY_LAST_ALERT_TS, 0L)
-        val elapsedMs = System.currentTimeMillis() - lastTime
-        return lastId == alertId && elapsedMs < 3 * 60 * 1000L // 3 min dedup so every new score change pops up immediately
+        val bucket = alertBucketFor(alertId)
+        val lastId = prefs.getString("${KEY_BUCKET_ID_PREFIX}$bucket", null)
+        val lastTime = prefs.getLong("${KEY_BUCKET_TS_PREFIX}$bucket", 0L)
+        return shouldSuppressAlert(
+            alertId = alertId,
+            lastShownIdForBucket = lastId,
+            lastShownAtMs = lastTime,
+            nowMs = System.currentTimeMillis()
+        )
     }
 
     fun markAlertShown(alertId: String) {
+        val bucket = alertBucketFor(alertId)
+        val now = System.currentTimeMillis()
         prefs.edit()
+            .putString("${KEY_BUCKET_ID_PREFIX}$bucket", alertId)
+            .putLong("${KEY_BUCKET_TS_PREFIX}$bucket", now)
             .putString(KEY_LAST_ALERT_ID, alertId)
-            .putLong(KEY_LAST_ALERT_TS, System.currentTimeMillis())
+            .putLong(KEY_LAST_ALERT_TS, now)
             .apply()
     }
 
+    /**
+     * Atomically checks per-category cooldown and reserves the alert slot so
+     * foreground AirViewModel and background AirMonitorService never double-fire.
+     */
+    fun tryAcquireAlertSlot(alertId: String): Boolean {
+        synchronized(ALERT_LOCK) {
+            val bucket = alertBucketFor(alertId)
+            val now = System.currentTimeMillis()
+            val lastId = prefs.getString("${KEY_BUCKET_ID_PREFIX}$bucket", null)
+            val lastTime = prefs.getLong("${KEY_BUCKET_TS_PREFIX}$bucket", 0L)
+            if (shouldSuppressAlert(alertId, lastId, lastTime, now)) {
+                return false
+            }
+            prefs.edit()
+                .putString("${KEY_BUCKET_ID_PREFIX}$bucket", alertId)
+                .putLong("${KEY_BUCKET_TS_PREFIX}$bucket", now)
+                .putString(KEY_LAST_ALERT_ID, alertId)
+                .putLong(KEY_LAST_ALERT_TS, now)
+                .commit()
+            return true
+        }
+    }
+
     companion object {
+        private val ALERT_LOCK = Any()
         private const val KEY_POPUPS = "popups_enabled"
         private const val KEY_TEMP = "temp_alerts_enabled"
         private const val KEY_AIR = "air_alerts_enabled"
@@ -124,7 +157,46 @@ class AlertPreferences(context: Context) {
         private const val KEY_LAST_STATION = "last_station_code"
         private const val KEY_LAST_ALERT_ID = "last_alert_id"
         private const val KEY_LAST_ALERT_TS = "last_alert_ts"
+        private const val KEY_BUCKET_ID_PREFIX = "alert_id_"
+        private const val KEY_BUCKET_TS_PREFIX = "alert_ts_"
         private const val KEY_SELECTED_CITY = "selected_city_ka"
         private const val KEY_DARK_THEME = "is_dark_theme"
+
+        fun alertBucketFor(alertId: String): String = when {
+            alertId.startsWith("temp_forecast_drop") -> "temp_forecast_drop"
+            alertId.startsWith("temp_forecast_rise") -> "temp_forecast_rise"
+            alertId.startsWith("temp_forecast_") -> "temp_forecast"
+            alertId.startsWith("temp_live_") -> "temp_live"
+            alertId.startsWith("wind_") -> "wind_high"
+            alertId.startsWith("rain_") -> "rain_forecast"
+            alertId.startsWith("aqi_high_") -> "aqi_high"
+            alertId.startsWith("aqi_change_") ||
+                alertId.startsWith("aqi_score_") ||
+                alertId.startsWith("pm25_change_") -> "air_change"
+            else -> alertId
+        }
+
+        fun shouldSuppressAlert(
+            alertId: String,
+            lastShownIdForBucket: String?,
+            lastShownAtMs: Long,
+            nowMs: Long
+        ): Boolean {
+            if (lastShownAtMs <= 0L) return false
+            val elapsedMs = (nowMs - lastShownAtMs).coerceAtLeast(0L)
+            val bucket = alertBucketFor(alertId)
+            val cooldownMs = when {
+                bucket.startsWith("temp_forecast") -> 4L * 60L * 60L * 1000L // 4 hours
+                bucket == "wind_high" || bucket == "rain_forecast" -> 3L * 60L * 60L * 1000L // 3 hours
+                bucket == "aqi_high" -> 2L * 60L * 60L * 1000L // 2 hours
+                bucket == "temp_live" -> 60L * 60L * 1000L // 60 minutes
+                bucket == "air_change" -> {
+                    if (lastShownIdForBucket == alertId) 60L * 60L * 1000L // 60 min for unchanged score
+                    else 5L * 60L * 1000L // 5 min anti-jitter guard for genuine change
+                }
+                else -> 30L * 60L * 1000L // 30 minutes default
+            }
+            return elapsedMs < cooldownMs
+        }
     }
 }

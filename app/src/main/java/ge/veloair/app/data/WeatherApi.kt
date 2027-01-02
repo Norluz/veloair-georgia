@@ -381,7 +381,7 @@ object WeatherApi {
                 val isDrop = weather.tempDeltaNext3h < 0
                 alerts.add(
                     ChangeAlert(
-                        id = "temp_forecast_${weather.tempDeltaNext3h.toInt()}",
+                        id = if (isDrop) "temp_forecast_drop" else "temp_forecast_rise",
                         titleKa = if (isDrop) {
                             "მოსალოდნელია ტემპერატურის ვარდნა (${String.format("%.1f", weather.tempDeltaNext3h)}°C)"
                         } else {
@@ -401,7 +401,7 @@ object WeatherApi {
             if (weather.windKmh >= 26.0) {
                 alerts.add(
                     ChangeAlert(
-                        id = "wind_${weather.windKmh.toInt()}",
+                        id = "wind_high",
                         titleKa = "ძლიერი ქარი (${weather.windKmh.toInt()} კმ/სთ)",
                         messageKa = "ქარის სიჩქარე მაღალია. ღია სივრცეებსა და ხიდებზე გვერდითი ქარი იგრძნობა.",
                         adviceKa = "ველოთი სიფრთხილით იმოძრავეთ დაშვებებზე; ფეხით სეირნობისას მოერიდეთ მტვრიან ადგილებს.",
@@ -411,7 +411,7 @@ object WeatherApi {
             } else if (weather.rainNext3hMm >= 1.0) {
                 alerts.add(
                     ChangeAlert(
-                        id = "rain_${weather.rainNext3hMm.toInt()}",
+                        id = "rain_forecast",
                         titleKa = "მოსალოდნელია ნალექი",
                         messageKa = "მომდევნო 3 საათში პროგნოზირებულია წვიმა (${String.format("%.1f", weather.rainNext3hMm)} მმ).",
                         adviceKa = "წაიღეთ საწვიმარი; სველი ასფალტი ველოსიპედისთვის სრიალაა — შეამცირეთ სიჩქარე მოსახვევებში.",

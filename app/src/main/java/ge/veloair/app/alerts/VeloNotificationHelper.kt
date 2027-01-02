@@ -116,12 +116,13 @@ object VeloNotificationHelper {
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
 
+        val notifId = AlertPreferences.alertBucketFor(alert.id).hashCode()
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
-            alert.id.hashCode(),
+            notifId,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -144,7 +145,7 @@ object VeloNotificationHelper {
             .build()
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(alert.id.hashCode(), notification)
+            NotificationManagerCompat.from(context).notify(notifId, notification)
         }
     }
 
@@ -226,13 +227,12 @@ object VeloNotificationHelper {
             sameLocation = sameLocation
         )
 
-        val topAlert = alerts.firstOrNull { !prefs.wasAlertShownRecently(it.id) }
+        val topAlert = alerts.firstOrNull { prefs.tryAcquireAlertSlot(it.id) }
         if (topAlert != null) {
             showSystemNotification(context, topAlert)
             if (playSound) {
                 AlertSoundManager.play(context, settings.soundPreset)
             }
-            prefs.markAlertShown(topAlert.id)
         }
 
         val pm25 = station?.pollutants?.get(PollutantType.PM25)?.latestValue
