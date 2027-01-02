@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -54,11 +55,14 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Park
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Store
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Terrain
+import androidx.compose.material.icons.rounded.Traffic
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -126,15 +130,20 @@ import ge.veloair.app.data.GeorgianWalkingSpots
 import ge.veloair.app.data.LiveBusArrival
 import ge.veloair.app.data.LiveBusVehicle
 import ge.veloair.app.data.LiveCrowdRadar
+import ge.veloair.app.data.MapObjectsService
 import ge.veloair.app.data.NavTravelMode
 import ge.veloair.app.data.ParkBusyness
+import ge.veloair.app.data.PinnedDwellSpot
 import ge.veloair.app.data.PlaceGeocoder
 import ge.veloair.app.data.PointAirEstimate
 import ge.veloair.app.data.PollutantType
+import ge.veloair.app.data.RoadsidePoi
 import ge.veloair.app.data.RouteDirectionBundle
 import ge.veloair.app.data.RouteNavigator
 import ge.veloair.app.data.RouteSearchEtaResult
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.StationaryTracker
+import ge.veloair.app.data.TrafficSignalPoint
 import ge.veloair.app.data.TtcRouteRef
 import ge.veloair.app.data.UsAqiCalculator
 import ge.veloair.app.data.UserContextMode
@@ -232,6 +241,18 @@ private const val TTC_BUS_ICON_ID = "ttc-bus-pin"
 private const val TTC_BUS_ACTIVE_ICON_ID = "ttc-bus-pin-active"
 private const val TTC_METRO_ICON_ID = "ttc-metro-pin"
 private const val TTC_METRO_ACTIVE_ICON_ID = "ttc-metro-pin-active"
+private const val TRAFFIC_LIGHTS_SOURCE_ID = "ihaeri-traffic-lights-src"
+private const val TRAFFIC_LIGHTS_LAYER_ID = "ihaeri-traffic-lights-layer"
+private const val TRAFFIC_LIGHT_ICON_ID = "ihaeri-traffic-light-icon"
+private const val ROADSIDE_POIS_SOURCE_ID = "ihaeri-roadside-pois-src"
+private const val ROADSIDE_POIS_LAYER_ID = "ihaeri-roadside-pois-layer"
+private const val PINNED_SPOTS_SOURCE_ID = "ihaeri-pinned-spots-src"
+private const val PINNED_SPOTS_LAYER_ID = "ihaeri-pinned-spots-layer"
+
+private fun formatShortSecKa(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0L)
+    return if (safe < 60L) "$safe წმ" else "${safe / 60L} წთ ${safe % 60L} წმ"
+}
 
 private enum class IhaeriMapStyle(
     val labelKa: String,
@@ -243,7 +264,7 @@ private enum class IhaeriMapStyle(
     RELIEF(
         "რელიეფი",
         "https://tiles.openfreemap.org/styles/liberty",
-        "https://tiles.openfreemap.org/styles/dark",
+        "https://tiles.openfreemap.org/styles/liberty",
         isSatelliteHybrid = false,
         isReliefMode = true
     ),
@@ -286,11 +307,16 @@ private fun loadIhaeriMapStyle(
                         layer.setProperties(PropertyFactory.lineOpacity(0.75f))
                     }
                     is SymbolLayer -> {
-                        layer.setProperties(
-                            PropertyFactory.textColor(android.graphics.Color.WHITE),
-                            PropertyFactory.textHaloColor(android.graphics.Color.parseColor("#E60F172A")),
-                            PropertyFactory.textHaloWidth(2.0f)
-                        )
+                        val id = layer.id.lowercase()
+                        if (id == "poi_transit" || id.contains("transit") || id.contains("bus")) {
+                            layer.setProperties(PropertyFactory.visibility(Property.NONE))
+                        } else {
+                            layer.setProperties(
+                                PropertyFactory.textColor(android.graphics.Color.WHITE),
+                                PropertyFactory.textHaloColor(android.graphics.Color.parseColor("#E60F172A")),
+                                PropertyFactory.textHaloWidth(2.0f)
+                            )
+                        }
                     }
                 }
             }
@@ -312,10 +338,15 @@ private fun loadIhaeriMapStyle(
                 style.addLayerAt(RasterLayer(SAT_LAYER_ID, SAT_SOURCE_ID), 0)
             }
         } else if (styleMode.isReliefMode) {
-            // Cohesive Topographic + Architectural Map: crisp slate dark mode / airy daylight mode, zero street-level blur
-            val bgColor = if (isDark) android.graphics.Color.parseColor("#131C2B") else android.graphics.Color.parseColor("#EEF2F6")
-            val labelFg = if (isDark) android.graphics.Color.parseColor("#F1F5F9") else android.graphics.Color.parseColor("#0F172A")
-            val labelHalo = if (isDark) android.graphics.Color.parseColor("#E60F172A") else android.graphics.Color.parseColor("#F2FFFFFF")
+            // Google Maps-standard Day & Night architecture, roads & POIs (full buildings + shops in both modes!)
+            val bgColor = if (isDark) android.graphics.Color.parseColor("#17212E") else android.graphics.Color.parseColor("#F1F3F4")
+            val bldgFill = if (isDark) android.graphics.Color.parseColor("#243244") else android.graphics.Color.parseColor("#E2E6EA")
+            val bldgOutline = if (isDark) android.graphics.Color.parseColor("#34465E") else android.graphics.Color.parseColor("#CBD2D9")
+            val bldg3d = if (isDark) android.graphics.Color.parseColor("#2B3B50") else android.graphics.Color.parseColor("#DDE3EA")
+            val waterFill = if (isDark) android.graphics.Color.parseColor("#122D48") else android.graphics.Color.parseColor("#AADAFF")
+            val parkFill = if (isDark) android.graphics.Color.parseColor("#17362A") else android.graphics.Color.parseColor("#CEEAD6")
+            val labelFg = if (isDark) android.graphics.Color.parseColor("#E8EEF5") else android.graphics.Color.parseColor("#202124")
+            val labelHalo = if (isDark) android.graphics.Color.parseColor("#E6131C2B") else android.graphics.Color.parseColor("#F2FFFFFF")
             style.layers.forEach { layer ->
                 val id = layer.id.lowercase()
                 when (layer) {
@@ -328,33 +359,71 @@ private fun loadIhaeriMapStyle(
                     is FillLayer -> {
                         when {
                             id.contains("building") -> layer.setProperties(
-                                PropertyFactory.fillColor(if (isDark) android.graphics.Color.parseColor("#1E293B") else android.graphics.Color.parseColor("#DAE2EC")),
-                                PropertyFactory.fillOutlineColor(if (isDark) android.graphics.Color.parseColor("#334155") else android.graphics.Color.parseColor("#B8C5D6")),
-                                PropertyFactory.fillOpacity(0.92f)
-                            )
-                            id.contains("water") -> layer.setProperties(
-                                PropertyFactory.fillColor(if (isDark) android.graphics.Color.parseColor("#0F2942") else android.graphics.Color.parseColor("#7AC0F5")),
+                                PropertyFactory.fillColor(bldgFill),
+                                PropertyFactory.fillOutlineColor(bldgOutline),
                                 PropertyFactory.fillOpacity(0.95f)
                             )
+                            id.contains("water") -> layer.setProperties(
+                                PropertyFactory.fillColor(waterFill),
+                                PropertyFactory.fillOpacity(0.96f)
+                            )
                             id.contains("park") || id.contains("wood") || id.contains("forest") || id.contains("grass") -> layer.setProperties(
-                                PropertyFactory.fillColor(if (isDark) android.graphics.Color.parseColor("#0F2A22") else android.graphics.Color.parseColor("#C6E7C8")),
-                                PropertyFactory.fillOpacity(if (isDark) 0.72f else 0.58f)
+                                PropertyFactory.fillColor(parkFill),
+                                PropertyFactory.fillOpacity(if (isDark) 0.78f else 0.72f)
                             )
                             else -> layer.setProperties(PropertyFactory.visibility(Property.NONE))
                         }
                     }
                     is FillExtrusionLayer -> {
                         layer.setProperties(
-                            PropertyFactory.fillExtrusionColor(if (isDark) android.graphics.Color.parseColor("#1E293B") else android.graphics.Color.parseColor("#D4DEE9")),
-                            PropertyFactory.fillExtrusionOpacity(0.86f)
+                            PropertyFactory.fillExtrusionColor(bldg3d),
+                            PropertyFactory.fillExtrusionOpacity(0.88f)
                         )
                     }
+                    is LineLayer -> {
+                        if (isDark && (id.contains("road") || id.contains("bridge") || id.contains("tunnel"))) {
+                            when {
+                                id.contains("casing") -> layer.setProperties(
+                                    PropertyFactory.lineColor(android.graphics.Color.parseColor("#111926"))
+                                )
+                                id.contains("motorway") -> layer.setProperties(
+                                    PropertyFactory.lineColor(android.graphics.Color.parseColor("#546E7A"))
+                                )
+                                id.contains("trunk") || id.contains("primary") -> layer.setProperties(
+                                    PropertyFactory.lineColor(android.graphics.Color.parseColor("#475569"))
+                                )
+                                id.contains("secondary") || id.contains("tertiary") -> layer.setProperties(
+                                    PropertyFactory.lineColor(android.graphics.Color.parseColor("#334155"))
+                                )
+                                id.contains("minor") || id.contains("street") || id.contains("service") -> layer.setProperties(
+                                    PropertyFactory.lineColor(android.graphics.Color.parseColor("#2A3648"))
+                                )
+                            }
+                        } else if (!isDark && (id.contains("road") || id.contains("bridge") || id.contains("tunnel")) && !id.contains("casing")) {
+                            when {
+                                id.contains("motorway") -> layer.setProperties(
+                                    PropertyFactory.lineColor(android.graphics.Color.parseColor("#F59E0B"))
+                                )
+                                id.contains("trunk") || id.contains("primary") -> layer.setProperties(
+                                    PropertyFactory.lineColor(android.graphics.Color.parseColor("#FDE68A"))
+                                )
+                                id.contains("secondary") || id.contains("tertiary") || id.contains("minor") || id.contains("street") -> layer.setProperties(
+                                    PropertyFactory.lineColor(android.graphics.Color.WHITE)
+                                )
+                            }
+                        }
+                    }
                     is SymbolLayer -> {
-                        layer.setProperties(
-                            PropertyFactory.textColor(labelFg),
-                            PropertyFactory.textHaloColor(labelHalo),
-                            PropertyFactory.textHaloWidth(2.0f)
-                        )
+                        // Hide duplicate basemap bus/transit pins — only ihaeri's sleek TTC icons should appear!
+                        if (id == "poi_transit" || id.contains("transit") || id.contains("bus")) {
+                            layer.setProperties(PropertyFactory.visibility(Property.NONE))
+                        } else {
+                            layer.setProperties(
+                                PropertyFactory.textColor(labelFg),
+                                PropertyFactory.textHaloColor(labelHalo),
+                                PropertyFactory.textHaloWidth(2.0f)
+                            )
+                        }
                     }
                 }
             }
@@ -538,6 +607,51 @@ private fun ensureOverlaySourcesAndLayers(style: Style) {
         )
     }
 
+    // Live intersection traffic signals overlay
+    if (style.getSource(TRAFFIC_LIGHTS_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(TRAFFIC_LIGHTS_SOURCE_ID))
+    }
+    if (style.getLayer(TRAFFIC_LIGHTS_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(TRAFFIC_LIGHTS_LAYER_ID, TRAFFIC_LIGHTS_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(TRAFFIC_LIGHT_ICON_ID),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
+    // Live 2027 roadside shops & commercial POIs overlay
+    if (style.getSource(ROADSIDE_POIS_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(ROADSIDE_POIS_SOURCE_ID))
+    }
+    if (style.getLayer(ROADSIDE_POIS_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(ROADSIDE_POIS_LAYER_ID, ROADSIDE_POIS_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                PropertyFactory.iconAllowOverlap(false),
+                PropertyFactory.iconIgnorePlacement(false)
+            )
+        )
+    }
+
+    // User pinned dwell spots overlay
+    if (style.getSource(PINNED_SPOTS_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(PINNED_SPOTS_SOURCE_ID))
+    }
+    if (style.getLayer(PINNED_SPOTS_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(PINNED_SPOTS_LAYER_ID, PINNED_SPOTS_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(Expression.get("iconId")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
     // Live Bus Stops overlay (TTC precision bottom-anchored teardrop pins)
     if (style.getSource(BUS_STOPS_SOURCE_ID) == null) {
         style.addSource(GeoJsonSource(BUS_STOPS_SOURCE_ID))
@@ -665,7 +779,13 @@ private fun syncMapOverlays(
     activeRoute: ComputedRoute?,
     isNavigating: Boolean,
     isTrackingBusOnMap: Boolean,
-    suppressCustomPin: Boolean = false
+    suppressCustomPin: Boolean = false,
+    showTrafficLightsOverlay: Boolean = true,
+    trafficSignals: List<TrafficSignalPoint> = emptyList(),
+    showShopsOverlay: Boolean = true,
+    roadsidePois: List<RoadsidePoi> = emptyList(),
+    pinnedSpots: List<PinnedDwellSpot> = emptyList(),
+    isDark: Boolean = false
 ) {
     if (!style.isFullyLoaded) return
     ensureOverlaySourcesAndLayers(style)
@@ -1022,6 +1142,67 @@ private fun syncMapOverlays(
     }
     style.getSourceAs<GeoJsonSource>(USER_SOURCE_ID)
         ?.setGeoJson(FeatureCollection.fromFeatures(userFeatures))
+
+    // 8. Live intersection traffic lights (shown zoomed in OR along tracked bus route!)
+    val signalFeatures = mutableListOf<Feature>()
+    val shouldShowSignals = !isNavigating && trafficSignals.isNotEmpty() &&
+        ((focusTransit && currentZoom >= 14.2) || (showTrafficLightsOverlay && currentZoom >= 14.8))
+    if (shouldShowSignals) {
+        if (style.getImage(TRAFFIC_LIGHT_ICON_ID) == null) {
+            style.addImage(TRAFFIC_LIGHT_ICON_ID, createTrafficLightIconBitmap(context))
+        }
+        trafficSignals.forEach { sig ->
+            signalFeatures.add(
+                Feature.fromGeometry(Point.fromLngLat(sig.lon, sig.lat)).apply {
+                    addStringProperty("kind", "signal")
+                    addStringProperty("id", sig.id.toString())
+                }
+            )
+        }
+    }
+    style.getSourceAs<GeoJsonSource>(TRAFFIC_LIGHTS_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(signalFeatures))
+
+    // 9. Live 2027 roadside shops & commercial POIs (Google Maps category colors + Georgian label)
+    val poiFeatures = mutableListOf<Feature>()
+    if (showShopsOverlay && !isNavigating && !focusTransit && currentZoom >= 15.6 && roadsidePois.isNotEmpty()) {
+        roadsidePois.forEach { poi ->
+            val iconId = "rpoi_${poi.id}_${if (isDark) "d" else "l"}"
+            if (style.getImage(iconId) == null) {
+                style.addImage(iconId, createRoadsidePoiBitmap(context, poi, isDark))
+            }
+            poiFeatures.add(
+                Feature.fromGeometry(Point.fromLngLat(poi.lon, poi.lat)).apply {
+                    addStringProperty("kind", "poi")
+                    addStringProperty("id", poi.id.toString())
+                    addStringProperty("iconId", iconId)
+                }
+            )
+        }
+    }
+    style.getSourceAs<GeoJsonSource>(ROADSIDE_POIS_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(poiFeatures))
+
+    // 10. User pinned dwell spots (📌)
+    val pinFeatures = mutableListOf<Feature>()
+    if (!isNavigating && !focusTransit && pinnedSpots.isNotEmpty()) {
+        pinnedSpots.forEach { pin ->
+            val label = "📌 ${StationaryTracker.formatDwellDurationKa(pin.durationMin)}"
+            val iconId = "dpin_${pin.id}_${pin.durationMin}"
+            if (style.getImage(iconId) == null) {
+                style.addImage(iconId, createPinnedSpotBitmap(context, label))
+            }
+            pinFeatures.add(
+                Feature.fromGeometry(Point.fromLngLat(pin.lon, pin.lat)).apply {
+                    addStringProperty("kind", "pinned_spot")
+                    addStringProperty("id", pin.id)
+                    addStringProperty("iconId", iconId)
+                }
+            )
+        }
+    }
+    style.getSourceAs<GeoJsonSource>(PINNED_SPOTS_SOURCE_ID)
+        ?.setGeoJson(FeatureCollection.fromFeatures(pinFeatures))
 }
 
 @Composable
@@ -1034,6 +1215,8 @@ fun MapScreen(
     onRequestMyLocation: () -> Unit,
     autoFocusBusSearch: Boolean = false,
     onConsumedBusSearchFocus: () -> Unit = {},
+    onPinDwellSpot: () -> Unit = {},
+    onRemovePinnedSpot: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1047,8 +1230,19 @@ fun MapScreen(
     var showClimbsOverlay by remember { mutableStateOf(false) }
     var showParksOverlay by remember { mutableStateOf(true) }
     var showBusStopsOverlay by remember { mutableStateOf(true) }
+    var showTrafficLightsOverlay by remember { mutableStateOf(true) }
+    var showShopsOverlay by remember { mutableStateOf(true) }
     var showExtraFilters by remember { mutableStateOf(false) }
     var currentZoom by remember { mutableDoubleStateOf(13.5) }
+
+    var nearbyTrafficSignals by remember { mutableStateOf<List<TrafficSignalPoint>>(emptyList()) }
+    var nearbyRoadsidePois by remember { mutableStateOf<List<RoadsidePoi>>(emptyList()) }
+    var focusedRoadsidePoi by remember { mutableStateOf<RoadsidePoi?>(null) }
+    var focusedPinnedSpot by remember { mutableStateOf<PinnedDwellSpot?>(null) }
+    var trafficSignalsFetchJob by remember { mutableStateOf<Job?>(null) }
+    var poisFetchJob by remember { mutableStateOf<Job?>(null) }
+    var closestBusStationarySec by remember { mutableLongStateOf(0L) }
+    var closestBusAtSignal by remember { mutableStateOf(false) }
 
     var focusedStation by remember { mutableStateOf<StationData?>(null) }
     var tappedPointEstimate by remember { mutableStateOf<PointAirEstimate?>(state.mapFocusTarget) }
@@ -1115,6 +1309,11 @@ fun MapScreen(
     val latestTrackedRouteStops by rememberUpdatedState(trackedRouteBundle?.stops.orEmpty())
     val latestAnimatedVehicles by rememberUpdatedState(animatedLiveVehicles)
     val latestTrackedArrival by rememberUpdatedState(trackedArrival)
+    val latestShowTrafficLights by rememberUpdatedState(showTrafficLightsOverlay)
+    val latestShowShops by rememberUpdatedState(showShopsOverlay)
+    val latestTrafficSignals by rememberUpdatedState(nearbyTrafficSignals)
+    val latestRoadsidePois by rememberUpdatedState(nearbyRoadsidePois)
+    val latestPinnedSpots by rememberUpdatedState(state.pinnedDwellSpots)
 
     fun animateCameraTo(
         lat: Double,
@@ -1232,6 +1431,8 @@ fun MapScreen(
         focusedStation = null
         tappedPointEstimate = null
         focusedParkBusyness = null
+        focusedRoadsidePoi = null
+        focusedPinnedSpot = null
         onClearMapTarget()
         busFilterTab = 0
         trackedArrival = null
@@ -1357,6 +1558,8 @@ fun MapScreen(
         val maxProgressById = HashMap<String, Double>()
         val prevProgressById = HashMap<String, Double>()
         val prevAnimById = HashMap<String, Pair<Double, Double>>()
+        val vehicleAnchorById = HashMap<String, Triple<Double, Double, Long>>()
+        var lastSignalFetchCenter: Pair<Double, Double>? = null
 
         while (true) {
             val currentStop = latestFocusedBusStop ?: break
@@ -1502,6 +1705,39 @@ fun MapScreen(
                         prevAnimById[key] = v.lat to v.lon
                         targetProgressList[idx]?.let { prevProgressById[key] = it }
                     }
+
+                    // Track per-bus stationary time & detect waiting at a traffic signal!
+                    val nowMs = System.currentTimeMillis()
+                    targetVehicles.forEachIndexed { idx, v ->
+                        val key = v.vehicleId.ifBlank { "${v.shortName}_$idx" }
+                        val prevA = vehicleAnchorById[key]
+                        if (prevA == null || AirInterpolator.haversineKm(prevA.first, prevA.second, v.lat, v.lon) * 1000.0 >= 14.0) {
+                            vehicleAnchorById[key] = Triple(v.lat, v.lon, nowMs)
+                        }
+                    }
+                    val activeVeh = targetVehicles.firstOrNull { it.isActiveInTrip }
+                    if (activeVeh != null) {
+                        val aKey = activeVeh.vehicleId.ifBlank { "${activeVeh.shortName}_0" }
+                        val anchor = vehicleAnchorById[aKey]
+                        val statSec = if (anchor != null) ((nowMs - anchor.third) / 1000L).coerceAtLeast(0L) else 0L
+                        closestBusStationarySec = statSec
+                        if (isTrackingBusOnMap) {
+                            val prevCenter = lastSignalFetchCenter
+                            if (prevCenter == null || AirInterpolator.haversineKm(prevCenter.first, prevCenter.second, activeVeh.lat, activeVeh.lon) * 1000.0 > 350.0) {
+                                lastSignalFetchCenter = activeVeh.lat to activeVeh.lon
+                                scope.launch {
+                                    val sigs = MapObjectsService.fetchTrafficSignals(activeVeh.lat, activeVeh.lon, radiusM = 1600)
+                                    if (sigs.isNotEmpty()) nearbyTrafficSignals = sigs
+                                }
+                            }
+                        }
+                        val nearSig = MapObjectsService.findNearestTrafficSignal(activeVeh.lat, activeVeh.lon, latestTrafficSignals, maxDistanceM = 55.0)
+                        closestBusAtSignal = nearSig != null
+                    } else {
+                        closestBusStationarySec = 0L
+                        closestBusAtSignal = false
+                    }
+
                     if (isTrackingBusOnMap && autoFollowLiveBus) {
                         val followTarget = targetVehicles.firstOrNull { it.isActiveInTrip }
                         if (followTarget != null) {
@@ -1624,7 +1860,13 @@ fun MapScreen(
         isNavigating,
         isTrackingBusOnMap,
         focusedBusStop,
-        focusedParkBusyness
+        focusedParkBusyness,
+        showTrafficLightsOverlay,
+        nearbyTrafficSignals,
+        showShopsOverlay,
+        nearbyRoadsidePois,
+        state.pinnedDwellSpots,
+        isDark
     ) {
         val map = mapLibreRef ?: return@LaunchedEffect
         map.getStyle { style ->
@@ -1653,7 +1895,13 @@ fun MapScreen(
                 activeRoute = activeRoute,
                 isNavigating = isNavigating,
                 isTrackingBusOnMap = isTrackingBusOnMap,
-                suppressCustomPin = focusedParkBusyness != null
+                suppressCustomPin = focusedParkBusyness != null || focusedRoadsidePoi != null || focusedPinnedSpot != null,
+                showTrafficLightsOverlay = showTrafficLightsOverlay,
+                trafficSignals = nearbyTrafficSignals,
+                showShopsOverlay = showShopsOverlay,
+                roadsidePois = nearbyRoadsidePois,
+                pinnedSpots = state.pinnedDwellSpots,
+                isDark = isDark
             )
         }
     }
@@ -1950,6 +2198,32 @@ fun MapScreen(
                                     }
                                 }
                             }
+                            if (latestShowTrafficLights && !latestIsNavigating && cam.zoom >= 14.8) {
+                                trafficSignalsFetchJob?.cancel()
+                                trafficSignalsFetchJob = scope.launch {
+                                    delay(450L)
+                                    val sigs = MapObjectsService.fetchTrafficSignals(
+                                        lat = target.latitude,
+                                        lon = target.longitude
+                                    )
+                                    if (sigs.isNotEmpty()) {
+                                        nearbyTrafficSignals = sigs
+                                    }
+                                }
+                            }
+                            if (latestShowShops && !latestIsNavigating && !latestIsTrackingBus && cam.zoom >= 15.6) {
+                                poisFetchJob?.cancel()
+                                poisFetchJob = scope.launch {
+                                    delay(500L)
+                                    val pois = MapObjectsService.fetchRoadsidePois(
+                                        lat = target.latitude,
+                                        lon = target.longitude
+                                    )
+                                    if (pois.isNotEmpty()) {
+                                        nearbyRoadsidePois = pois
+                                    }
+                                }
+                            }
                         }
 
                         map.addOnMapClickListener { latLng ->
@@ -2016,11 +2290,53 @@ fun MapScreen(
                                 STATIONS_LAYER_ID,
                                 BUS_STOPS_LAYER_ID,
                                 PARKS_LAYER_ID,
-                                CLIMBS_LAYER_ID
+                                CLIMBS_LAYER_ID,
+                                ROADSIDE_POIS_LAYER_ID,
+                                PINNED_SPOTS_LAYER_ID
                             )
                             if (hits.isNotEmpty()) {
                                 val feat = hits.first()
                                 when (feat.getStringProperty("kind")) {
+                                    "pinned_spot" -> {
+                                        val pid = feat.getStringProperty("id")
+                                        val pin = latestPinnedSpots.firstOrNull { it.id == pid }
+                                        if (pin != null) {
+                                            searchResults = emptyList()
+                                            focusedStation = null
+                                            focusedBusStop = null
+                                            focusedParkBusyness = null
+                                            focusedRoadsidePoi = null
+                                            focusedPinnedSpot = pin
+                                            tappedPointEstimate = AirInterpolator.estimateForPoint(
+                                                lat = pin.lat,
+                                                lon = pin.lon,
+                                                labelKa = "📌 ${pin.labelKa}",
+                                                stations = latestStations
+                                            )
+                                            animateCameraTo(pin.lat, pin.lon)
+                                            return@addOnMapClickListener true
+                                        }
+                                    }
+                                    "poi" -> {
+                                        val pid = feat.getStringProperty("id")?.toLongOrNull()
+                                        val poi = latestRoadsidePois.firstOrNull { it.id == pid }
+                                        if (poi != null) {
+                                            searchResults = emptyList()
+                                            focusedStation = null
+                                            focusedBusStop = null
+                                            focusedParkBusyness = null
+                                            focusedPinnedSpot = null
+                                            focusedRoadsidePoi = poi
+                                            tappedPointEstimate = AirInterpolator.estimateForPoint(
+                                                lat = poi.lat,
+                                                lon = poi.lon,
+                                                labelKa = "${poi.category.emoji} ${poi.nameKa}",
+                                                stations = latestStations
+                                            )
+                                            animateCameraTo(poi.lat, poi.lon)
+                                            return@addOnMapClickListener true
+                                        }
+                                    }
                                     "station" -> {
                                         val code = feat.getStringProperty("code")
                                         val st = latestStations.firstOrNull { it.code == code }
@@ -2028,6 +2344,8 @@ fun MapScreen(
                                             searchResults = emptyList()
                                             tappedPointEstimate = null
                                             focusedParkBusyness = null
+                                            focusedRoadsidePoi = null
+                                            focusedPinnedSpot = null
                                             focusedBusStop = null
                                             onClearMapTarget()
                                             focusedStation = st
@@ -2058,6 +2376,8 @@ fun MapScreen(
                                             )
                                             focusedStation = null
                                             focusedBusStop = null
+                                            focusedRoadsidePoi = null
+                                            focusedPinnedSpot = null
                                             focusedParkBusyness = LiveCrowdRadar.estimateParkBusyness(
                                                 spot = park,
                                                 weather = latestWeather,
@@ -2086,6 +2406,8 @@ fun MapScreen(
                                             focusedStation = null
                                             focusedBusStop = null
                                             focusedParkBusyness = null
+                                            focusedRoadsidePoi = null
+                                            focusedPinnedSpot = null
                                             tappedPointEstimate = est
                                             animateCameraTo(climb.lat, climb.lon)
                                             return@addOnMapClickListener true
@@ -2109,6 +2431,8 @@ fun MapScreen(
                                         focusedStation = null
                                         tappedPointEstimate = null
                                         focusedParkBusyness = null
+                                        focusedRoadsidePoi = null
+                                        focusedPinnedSpot = null
                                         busFilterTab = 0
                                         trackedArrival = nearbyStop.arrivals.firstOrNull { it.realtime } ?: nearbyStop.arrivals.firstOrNull()
                                         liveTrackedVehicles = emptyList()
@@ -2127,6 +2451,8 @@ fun MapScreen(
                                             focusedStation = null
                                             focusedBusStop = null
                                             focusedParkBusyness = null
+                                            focusedRoadsidePoi = null
+                                            focusedPinnedSpot = null
                                             tappedPointEstimate = est
                                             onClearMapTarget()
                                             val resolvedName = PlaceGeocoder.reverseGeocodeKa(latLng.latitude, latLng.longitude)
@@ -2154,6 +2480,8 @@ fun MapScreen(
                                     focusedStation = null
                                     focusedBusStop = null
                                     focusedParkBusyness = null
+                                    focusedRoadsidePoi = null
+                                    focusedPinnedSpot = null
                                     tappedPointEstimate = est
                                     onClearMapTarget()
                                     scope.launch {
@@ -2632,7 +2960,7 @@ fun MapScreen(
                         },
                         label = { Text("ავტობუსები", style = MaterialTheme.typography.labelSmall) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFF00B38B),
+                            selectedContainerColor = Color(0xFF2563EB),
                             selectedLabelColor = Color.White,
                             selectedLeadingIconColor = Color.White,
                             containerColor = VeloColors.Surface.copy(alpha = 0.96f),
@@ -2708,6 +3036,36 @@ fun MapScreen(
                                     label = { Text("აღმართები", style = MaterialTheme.typography.labelSmall) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = Color(0xFFD97706),
+                                        selectedLabelColor = Color.White,
+                                        selectedLeadingIconColor = Color.White,
+                                        containerColor = VeloColors.SurfaceElevated,
+                                        labelColor = VeloColors.TextPrimary
+                                    )
+                                )
+                                FilterChip(
+                                    selected = showTrafficLightsOverlay,
+                                    onClick = { showTrafficLightsOverlay = !showTrafficLightsOverlay },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Traffic, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    },
+                                    label = { Text("შუქნიშნები", style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFFDC2626),
+                                        selectedLabelColor = Color.White,
+                                        selectedLeadingIconColor = Color.White,
+                                        containerColor = VeloColors.SurfaceElevated,
+                                        labelColor = VeloColors.TextPrimary
+                                    )
+                                )
+                                FilterChip(
+                                    selected = showShopsOverlay,
+                                    onClick = { showShopsOverlay = !showShopsOverlay },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Store, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    },
+                                    label = { Text("მაღაზიები", style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFF1A73E8),
                                         selectedLabelColor = Color.White,
                                         selectedLeadingIconColor = Color.White,
                                         containerColor = VeloColors.SurfaceElevated,
@@ -2816,6 +3174,53 @@ fun MapScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val dwellInfo = state.dwellStatus
+            if (dwellInfo != null && dwellInfo.dwellMinutes >= 10L && !isNavigating && !isTrackingBusOnMap) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = VeloColors.Surface.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.45f)),
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "⏱️ ამ ადგილას: ${StationaryTracker.formatDwellDurationKa(dwellInfo.dwellMinutes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = VeloColors.TextPrimary
+                        )
+                        Surface(
+                            onClick = onPinDwellSpot,
+                            shape = RoundedCornerShape(50),
+                            color = VeloColors.AccentTeal.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "მონიშვნა",
+                                    tint = VeloColors.AccentTeal,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "მონიშვნა",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VeloColors.AccentTeal
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             val st = focusedStation
             val pt = tappedPointEstimate
             val busStop = focusedBusStop
@@ -3454,6 +3859,34 @@ fun MapScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (closestVehicle != null && closestBusStationarySec >= 18L && closestBusAtSignal) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                                            border = BorderStroke(0.8.dp, Color(0xFFD97706).copy(alpha = 0.55f))
+                                        ) {
+                                            Text(
+                                                text = "🚦 შუქნიშანთან დგას (${formatShortSecKa(closestBusStationarySec)})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFFB45309),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    } else if (closestVehicle != null && closestBusStationarySec >= 25L) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = VeloColors.SurfaceElevated,
+                                            border = BorderStroke(0.8.dp, VeloColors.Border)
+                                        ) {
+                                            Text(
+                                                text = "⏸️ შეჩერებულია (${formatShortSecKa(closestBusStationarySec)})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = VeloColors.TextSecondary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
@@ -4289,6 +4722,8 @@ fun MapScreen(
                             IconButton(onClick = {
                                 tappedPointEstimate = null
                                 focusedParkBusyness = null
+                                focusedRoadsidePoi = null
+                                focusedPinnedSpot = null
                                 onClearMapTarget()
                             }) {
                                 Icon(
@@ -4296,6 +4731,89 @@ fun MapScreen(
                                     contentDescription = "დახურვა",
                                     tint = VeloColors.TextSecondary
                                 )
+                            }
+                        }
+
+                        val activePoi = focusedRoadsidePoi
+                        val activePin = focusedPinnedSpot
+                        if (activePoi != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(activePoi.category.colorHex).copy(alpha = 0.11f),
+                                border = BorderStroke(1.dp, Color(activePoi.category.colorHex).copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = "${activePoi.category.emoji} ${activePoi.category.labelKa}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(activePoi.category.colorHex)
+                                    )
+                                    if (!activePoi.addressKa.isNullOrBlank()) {
+                                        Text(
+                                            text = "📍 ${activePoi.addressKa}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = VeloColors.TextPrimary
+                                        )
+                                    }
+                                    if (!activePoi.openingHours.isNullOrBlank()) {
+                                        Text(
+                                            text = "🕒 ${activePoi.openingHours}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = VeloColors.TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (activePin != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = VeloColors.AccentTeal.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, VeloColors.AccentTeal.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "📌 დაყოვნება: ${StationaryTracker.formatDwellDurationKa(activePin.durationMin)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = VeloColors.AccentTeal
+                                        )
+                                        if (activePin.savedAtKa.isNotBlank()) {
+                                            Text(
+                                                text = "მონიშნულია: ${activePin.savedAtKa}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = VeloColors.TextSecondary
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            onRemovePinnedSpot(activePin.id)
+                                            focusedPinnedSpot = null
+                                            tappedPointEstimate = null
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "წაშლა",
+                                            tint = Color(0xFFDC2626),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -4730,119 +5248,210 @@ private fun createTtcStopPinBitmap(
 ): Bitmap {
     val density = context.resources.displayMetrics.density
     val w = ((if (isSelected) 38 else 30) * density).toInt()
-    val h = ((if (isSelected) 46 else 36) * density).toInt()
+    val h = ((if (isSelected) 44 else 35) * density).toInt()
     val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
     val cx = w / 2f
-    val circleR = w * 0.37f
-    val cy = circleR + 3f * density
+    val boxSize = w * 0.72f
+    val left = cx - boxSize / 2f
+    val top = 3f * density
+    val bottom = top + boxSize
     val tipY = h - 2f * density
+    val corner = boxSize * 0.30f
 
     val pinFillColor = when {
         isMetro && isSelected -> android.graphics.Color.parseColor("#991B1B")
         isMetro -> android.graphics.Color.parseColor("#DC2626")
-        isSelected -> android.graphics.Color.parseColor("#0F172A")
-        else -> android.graphics.Color.parseColor("#00B38B")
+        isSelected -> android.graphics.Color.parseColor("#2563EB")
+        else -> android.graphics.Color.parseColor("#1E293B")
     }
-    val ringColor = if (isSelected) {
-        if (isMetro) android.graphics.Color.parseColor("#FCA5A5") else android.graphics.Color.parseColor("#34D399")
+    val borderColor = if (isSelected) {
+        if (isMetro) android.graphics.Color.parseColor("#FCA5A5") else android.graphics.Color.parseColor("#BFDBFE")
     } else {
         android.graphics.Color.WHITE
     }
+    val borderPad = 1.9f * density
 
-    // Crisp teardrop silhouette path
-    val pointerPath = Path().apply {
-        moveTo(cx - circleR * 0.62f, cy + circleR * 0.68f)
+    val outerTip = Path().apply {
+        moveTo(cx - boxSize * 0.22f, bottom - 2f * density)
         lineTo(cx, tipY)
-        lineTo(cx + circleR * 0.62f, cy + circleR * 0.68f)
+        lineTo(cx + boxSize * 0.22f, bottom - 2f * density)
         close()
     }
-
     val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ringColor
+        color = borderColor
         style = Paint.Style.FILL
-        setShadowLayer(2.5f * density, 0f, 1.5f * density, android.graphics.Color.argb(90, 15, 23, 42))
+        setShadowLayer(2.6f * density, 0f, 1.5f * density, android.graphics.Color.argb(105, 15, 23, 42))
     }
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = pinFillColor
         style = Paint.Style.FILL
     }
 
-    // Outer white / highlight border
-    canvas.drawPath(pointerPath, shadowPaint)
-    canvas.drawCircle(cx, cy, circleR + 2.2f * density, shadowPaint)
-
-    // Inner TTC colored teardrop
-    val innerTipPath = Path().apply {
-        moveTo(cx - circleR * 0.50f, cy + circleR * 0.60f)
-        lineTo(cx, tipY - 2.4f * density)
-        lineTo(cx + circleR * 0.50f, cy + circleR * 0.60f)
+    // Modern rounded-squircle badge with soft shadow & crisp white rim
+    canvas.drawPath(outerTip, shadowPaint)
+    canvas.drawRoundRect(
+        RectF(left - borderPad, top - borderPad, left + boxSize + borderPad, bottom + borderPad),
+        corner + borderPad * 0.5f,
+        corner + borderPad * 0.5f,
+        shadowPaint
+    )
+    val innerTip = Path().apply {
+        moveTo(cx - boxSize * 0.16f, bottom - 2.2f * density)
+        lineTo(cx, tipY - 2.0f * density)
+        lineTo(cx + boxSize * 0.16f, bottom - 2.2f * density)
         close()
     }
-    canvas.drawPath(innerTipPath, fillPaint)
-    canvas.drawCircle(cx, cy, circleR, fillPaint)
+    canvas.drawPath(innerTip, fillPaint)
+    canvas.drawRoundRect(RectF(left, top, left + boxSize, bottom), corner, corner, fillPaint)
 
     val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
         style = Paint.Style.FILL
     }
+    val iconCy = (top + bottom) / 2f
 
     if (isMetro) {
         val mPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
-            textSize = circleR * 1.25f
+            textSize = boxSize * 0.58f
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
         }
-        val textY = cy - (mPaint.descent() + mPaint.ascent()) / 2f
+        val textY = iconCy - (mPaint.descent() + mPaint.ascent()) / 2f
         canvas.drawText("M", cx, textY, mPaint)
     } else {
-        // Sharp vector bus front silhouette
-        val bw = circleR * 1.06f
-        val bh = circleR * 1.02f
-        val left = cx - bw / 2f
-        val top = cy - bh / 2f - 0.5f * density
-        val bodyRect = RectF(left, top, left + bw, top + bh * 0.86f)
-        canvas.drawRoundRect(bodyRect, 2.5f * density, 2.5f * density, whitePaint)
-
-        // Windshield cutout
-        val winPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Refined geometric city bus silhouette
+        val bw = boxSize * 0.54f
+        val bh = boxSize * 0.52f
+        val bl = cx - bw / 2f
+        val bt = iconCy - bh / 2f
+        val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = pinFillColor
             style = Paint.Style.FILL
         }
-        val winRect = RectF(
-            left + bw * 0.14f,
-            top + bh * 0.14f,
-            left + bw * 0.86f,
-            top + bh * 0.52f
-        )
-        canvas.drawRoundRect(winRect, 1.2f * density, 1.2f * density, winPaint)
+        canvas.drawRoundRect(RectF(bl, bt, bl + bw, bt + bh * 0.85f), 2.2f * density, 2.2f * density, whitePaint)
+        canvas.drawRoundRect(RectF(bl + bw * 0.14f, bt + bh * 0.15f, bl + bw * 0.86f, bt + bh * 0.50f), 1.1f * density, 1.1f * density, cutPaint)
+        canvas.drawCircle(bl + bw * 0.25f, bt + bh * 0.68f, bw * 0.085f, cutPaint)
+        canvas.drawCircle(bl + bw * 0.75f, bt + bh * 0.68f, bw * 0.085f, cutPaint)
+        val wheelW = bw * 0.19f
+        canvas.drawRoundRect(RectF(bl + bw * 0.13f, bt + bh * 0.81f, bl + bw * 0.13f + wheelW, bt + bh), 0.9f * density, 0.9f * density, whitePaint)
+        canvas.drawRoundRect(RectF(bl + bw * 0.87f - wheelW, bt + bh * 0.81f, bl + bw * 0.87f, bt + bh), 0.9f * density, 0.9f * density, whitePaint)
 
-        // Headlights
-        val lightR = bw * 0.09f
-        canvas.drawCircle(left + bw * 0.25f, top + bh * 0.69f, lightR, winPaint)
-        canvas.drawCircle(left + bw * 0.75f, top + bh * 0.69f, lightR, winPaint)
-
-        // Wheels
-        val wheelW = bw * 0.20f
-        val wheelTop = top + bh * 0.82f
-        val wheelBottom = top + bh * 1.02f
-        canvas.drawRoundRect(
-            RectF(left + bw * 0.14f, wheelTop, left + bw * 0.14f + wheelW, wheelBottom),
-            1.0f * density,
-            1.0f * density,
-            whitePaint
-        )
-        canvas.drawRoundRect(
-            RectF(left + bw * 0.86f - wheelW, wheelTop, left + bw * 0.86f, wheelBottom),
-            1.0f * density,
-            1.0f * density,
-            whitePaint
-        )
+        // Subtle sky-blue transit indicator dot on top-right corner of unselected slate stops
+        if (!isSelected) {
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.parseColor("#38BDF8")
+                style = Paint.Style.FILL
+            }
+            canvas.drawCircle(left + boxSize - 3.0f * density, top + 3.0f * density, 2.3f * density, dotPaint)
+        }
     }
 
     return bitmap
+}
+
+private fun createTrafficLightIconBitmap(context: android.content.Context): Bitmap {
+    val d = context.resources.displayMetrics.density
+    val w = (14 * d).toInt()
+    val h = (24 * d).toInt()
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp)
+    val pad = 1.5f * d
+    val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        setShadowLayer(2f * d, 0f, 1f * d, android.graphics.Color.argb(90, 0, 0, 0))
+    }
+    val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#111827") }
+    c.drawRoundRect(RectF(pad - 1f * d, pad - 1f * d, w - pad + 1f * d, h - pad + 1f * d), 4.5f * d, 4.5f * d, rim)
+    c.drawRoundRect(RectF(pad, pad, w - pad, h - pad), 3.8f * d, 3.8f * d, body)
+    val r = 2.0f * d
+    val cx = w / 2f
+    val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    lightPaint.color = android.graphics.Color.parseColor("#EF4444")
+    c.drawCircle(cx, h * 0.25f, r, lightPaint)
+    lightPaint.color = android.graphics.Color.parseColor("#F59E0B")
+    c.drawCircle(cx, h * 0.50f, r, lightPaint)
+    lightPaint.color = android.graphics.Color.parseColor("#22C55E")
+    c.drawCircle(cx, h * 0.75f, r, lightPaint)
+    return bmp
+}
+
+private fun createRoadsidePoiBitmap(
+    context: android.content.Context,
+    poi: RoadsidePoi,
+    isDark: Boolean
+): Bitmap {
+    val d = context.resources.displayMetrics.density
+    val shortName = poi.nameKa.take(16).let { if (poi.nameKa.length > 16) "$it…" else it }
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isDark) android.graphics.Color.parseColor("#F1F5F9") else android.graphics.Color.parseColor("#1F2937")
+        textSize = 10.5f * d
+        isFakeBoldText = true
+    }
+    val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 10.5f * d
+        textAlign = Paint.Align.CENTER
+    }
+    val circleD = 18f * d
+    val textW = textPaint.measureText(shortName)
+    val w = (circleD + textW + 14f * d).toInt().coerceAtLeast((24 * d).toInt())
+    val h = (24f * d).toInt()
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp)
+    val pillH = 20f * d
+    val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isDark) android.graphics.Color.parseColor("#E61E293B") else android.graphics.Color.parseColor("#F2FFFFFF")
+        setShadowLayer(1.8f * d, 0f, 1f * d, android.graphics.Color.argb(70, 15, 23, 42))
+    }
+    val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = (poi.category.colorHex.toInt() and 0x00FFFFFF) or 0x66000000
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * d
+    }
+    val rect = RectF(1.5f * d, 1.5f * d, w - 1.5f * d, 1.5f * d + pillH)
+    c.drawRoundRect(rect, pillH / 2f, pillH / 2f, pillBg)
+    c.drawRoundRect(rect, pillH / 2f, pillH / 2f, pillBorder)
+
+    val cy = rect.centerY()
+    val circleCx = rect.left + circleD / 2f + 1.5f * d
+    val catPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = poi.category.colorHex.toInt() }
+    c.drawCircle(circleCx, cy, circleD * 0.42f, catPaint)
+    c.drawText(poi.category.emoji, circleCx, cy - (emojiPaint.descent() + emojiPaint.ascent()) / 2f, emojiPaint)
+    c.drawText(shortName, circleCx + circleD * 0.56f, cy - (textPaint.descent() + textPaint.ascent()) / 2f, textPaint)
+    return bmp
+}
+
+private fun createPinnedSpotBitmap(
+    context: android.content.Context,
+    label: String
+): Bitmap {
+    val d = context.resources.displayMetrics.density
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 11f * d
+        isFakeBoldText = true
+    }
+    val tw = textPaint.measureText(label)
+    val w = (tw + 18f * d).toInt().coerceAtLeast((54 * d).toInt())
+    val h = (26f * d).toInt()
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp)
+    val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#0F766E")
+        setShadowLayer(2.2f * d, 0f, 1f * d, android.graphics.Color.argb(95, 15, 23, 42))
+    }
+    val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * d
+    }
+    val rect = RectF(2f * d, 2f * d, w - 2f * d, h - 2f * d)
+    c.drawRoundRect(rect, 11f * d, 11f * d, bg)
+    c.drawRoundRect(rect, 11f * d, 11f * d, border)
+    c.drawText(label, 9f * d, rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f, textPaint)
+    return bmp
 }
 
 /**

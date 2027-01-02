@@ -11,11 +11,15 @@ import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.GeorgianWalkingSpots
 import ge.veloair.app.data.HourlyPoint
 import ge.veloair.app.data.LiveCrowdRadar
+import ge.veloair.app.data.MapObjectsService
+import ge.veloair.app.data.PoiCategory
 import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.RouteNavigator
 import ge.veloair.app.data.SafeHttpClient
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.StationaryTracker
+import ge.veloair.app.data.TrafficSignalPoint
 import ge.veloair.app.data.UsAqiCalculator
 import ge.veloair.app.data.UsAqiCategory
 import ge.veloair.app.data.UserContextAdvisor
@@ -941,5 +945,119 @@ class SecurityAndResilienceTest {
             now = summerEvening
         )
         assertTrue(summerResult.peakHoursKa.contains("22:00"))
+    }
+
+    @Test
+    fun mapObjectsServiceParsesTrafficSignalsAndPoisWithGeorgianPriority() {
+        val signalsJson = """
+            {
+              "elements": [
+                {"type":"node","id":101,"lat":41.7200,"lon":44.7700},
+                {"type":"node","id":102,"lat":41.7250,"lon":44.7750},
+                {"type":"node","id":0,"lat":41.7200,"lon":44.7700}
+              ]
+            }
+        """.trimIndent()
+        val signals = MapObjectsService.parseTrafficSignalsJson(signalsJson)
+        assertEquals(2, signals.size)
+        val hit = MapObjectsService.findNearestTrafficSignal(41.7202, 44.7701, signals, maxDistanceM = 55.0)
+        assertEquals(101L, hit?.id)
+        val miss = MapObjectsService.findNearestTrafficSignal(41.7220, 44.7720, signals, maxDistanceM = 55.0)
+        assertEquals(null, miss)
+
+        val poisJson = """
+            {
+              "elements": [
+                {
+                  "type":"node","id":1,"lat":41.7201,"lon":44.7701,
+                  "tags":{"shop":"supermarket","name":"Carrefour","name:ka":"კარფური","addr:street":"პეკინის გამზ.","addr:housenumber":"14","opening_hours":"09:00-23:00"}
+                },
+                {
+                  "type":"node","id":2,"lat":41.72012,"lon":44.77011,
+                  "tags":{"shop":"supermarket","name:ka":"კარფური"}
+                },
+                {
+                  "type":"way","id":3,"center":{"lat":41.7210,"lon":44.7710},
+                  "tags":{"amenity":"pharmacy","name:ka":"ავერსი"}
+                },
+                {
+                  "type":"node","id":4,"lat":41.7220,"lon":44.7715,
+                  "tags":{"amenity":"cafe","name":"Entree","name:ka":"ანტრე"}
+                },
+                {
+                  "type":"node","id":5,"lat":41.7225,"lon":44.7720,
+                  "tags":{"amenity":"bank","name:ka":"თიბისი"}
+                },
+                {
+                  "type":"node","id":6,"lat":41.7230,"lon":44.7725,
+                  "tags":{"amenity":"fuel","name:ka":"სოკარი"}
+                },
+                {
+                  "type":"node","id":7,"lat":41.7235,"lon":44.7730,
+                  "tags":{"shop":"bakery","name:ka":"თონე"}
+                }
+              ]
+            }
+        """.trimIndent()
+        val pois = MapObjectsService.parseRoadsidePoisJson(poisJson, 41.7200, 44.7700)
+        assertEquals(6, pois.size) // duplicate Carrefour merged
+        assertEquals("კარფური", pois.first().nameKa)
+        assertEquals(PoiCategory.SUPERMARKET_MALL, pois.first().category)
+        assertEquals("პეკინის გამზ. №14", pois.first().addressKa)
+        assertEquals("09:00-23:00", pois.first().openingHours)
+        assertTrue(pois.any { it.category == PoiCategory.PHARMACY_HEALTH && it.nameKa == "ავერსი" })
+        assertTrue(pois.any { it.category == PoiCategory.FOOD_CAFE && it.nameKa == "ანტრე" })
+        assertTrue(pois.any { it.category == PoiCategory.BANK_FINANCE && it.nameKa == "თიბისი" })
+        assertTrue(pois.any { it.category == PoiCategory.FUEL_AUTO && it.nameKa == "სოკარი" })
+        assertTrue(pois.any { it.category == PoiCategory.SHOP_RETAIL && it.nameKa == "თონე" })
+    }
+
+    @Test
+    fun stationaryTrackerDetectsMilestonesRespectsNightAndResetsOnMove() {
+        val t0 = 1_700_000_000_000L
+        // 46 min staying at same spot at 14:00 -> fires 45m milestone once
+        val (s1, n1) = StationaryTracker.evaluateDwell(
+            prevLat = 41.7200, prevLon = 44.7700, prevSinceMs = t0, prevNotifiedMin = 0,
+            curLat = 41.7202, curLon = 44.7701, nowMs = t0 + 46L * 60_000L, localHour = 14, addressKa = "საბურთალო"
+        )
+        assertEquals(46L, s1.dwellMinutes)
+        assertEquals(45, s1.dueReminderMinutes)
+        assertEquals(45, n1)
+
+        // Repeat check at 50 min -> already notified 45m, no duplicate
+        val (s2, n2) = StationaryTracker.evaluateDwell(
+            prevLat = s1.anchorLat, prevLon = s1.anchorLon, prevSinceMs = s1.anchorSinceMs, prevNotifiedMin = n1,
+            curLat = 41.7201, curLon = 44.7701, nowMs = t0 + 50L * 60_000L, localHour = 14, addressKa = "საბურთალო"
+        )
+        assertEquals(null, s2.dueReminderMinutes)
+        assertEquals(45, n2)
+
+        // At 91 min -> fires 90m milestone
+        val (s3, n3) = StationaryTracker.evaluateDwell(
+            prevLat = s2.anchorLat, prevLon = s2.anchorLon, prevSinceMs = s2.anchorSinceMs, prevNotifiedMin = n2,
+            curLat = 41.7201, curLon = 44.7701, nowMs = t0 + 91L * 60_000L, localHour = 15, addressKa = "საბურთალო"
+        )
+        assertEquals(90, s3.dueReminderMinutes)
+        assertEquals(90, n3)
+
+        // Quiet night hour (01:00) -> never emits popup reminder
+        val (sNight, _) = StationaryTracker.evaluateDwell(
+            prevLat = 41.7200, prevLon = 44.7700, prevSinceMs = t0, prevNotifiedMin = 0,
+            curLat = 41.7200, curLon = 44.7700, nowMs = t0 + 60L * 60_000L, localHour = 1, addressKa = "სახლი"
+        )
+        assertEquals(null, sNight.dueReminderMinutes)
+
+        // Moved > 65m away -> resets timer to 0
+        val (sMoved, nMoved) = StationaryTracker.evaluateDwell(
+            prevLat = 41.7200, prevLon = 44.7700, prevSinceMs = t0, prevNotifiedMin = 90,
+            curLat = 41.7220, curLon = 44.7720, nowMs = t0 + 100L * 60_000L, localHour = 16, addressKa = "ვაკე"
+        )
+        assertEquals(0L, sMoved.dwellMinutes)
+        assertEquals(0, nMoved)
+        assertEquals(null, sMoved.dueReminderMinutes)
+
+        assertEquals("45 წთ", StationaryTracker.formatDwellDurationKa(45))
+        assertEquals("1 სთ", StationaryTracker.formatDwellDurationKa(60))
+        assertEquals("1 სთ 25 წთ", StationaryTracker.formatDwellDurationKa(85))
     }
 }

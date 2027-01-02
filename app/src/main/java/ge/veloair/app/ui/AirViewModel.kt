@@ -18,6 +18,7 @@ import ge.veloair.app.data.AppReleaseInfo
 import ge.veloair.app.data.AppUpdater
 import ge.veloair.app.data.ChangeAlert
 import ge.veloair.app.data.DeviceLocationHelper
+import ge.veloair.app.data.DwellStatus
 import ge.veloair.app.data.EmojiHelper
 import ge.veloair.app.data.GeorgianCities
 import ge.veloair.app.data.HourlyPoint
@@ -25,12 +26,14 @@ import ge.veloair.app.data.LiveCrowdRadar
 import ge.veloair.app.data.LiveCrowdSummary
 import ge.veloair.app.data.LiveUserActivity
 import ge.veloair.app.data.PieSummary365
+import ge.veloair.app.data.PinnedDwellSpot
 import ge.veloair.app.data.PlaceGeocoder
 import ge.veloair.app.data.PointAirEstimate
 import ge.veloair.app.data.PollutantType
 import ge.veloair.app.data.PreferredActivity
 import ge.veloair.app.data.SensitivityProfile
 import ge.veloair.app.data.StationData
+import ge.veloair.app.data.StationaryTracker
 import ge.veloair.app.data.UsAqiCalculator
 import ge.veloair.app.data.UserContextMode
 import ge.veloair.app.data.UserProfile
@@ -111,7 +114,9 @@ data class AirUiState(
     val isLocationPermissionGranted: Boolean = true,
     val isLocationServiceEnabled: Boolean = true,
     val locationPromptDismissed: Boolean = false,
-    val isDarkTheme: Boolean = false
+    val isDarkTheme: Boolean = false,
+    val dwellStatus: DwellStatus? = null,
+    val pinnedDwellSpots: List<PinnedDwellSpot> = emptyList()
 ) {
     val cities: List<String> by lazy {
         val official = stations.map { it.cityKa }.distinct().sortedWith(
@@ -173,7 +178,9 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
             selectedCity = alertPrefs.getSelectedCity(),
             alertSettings = alertPrefs.loadSettings(),
             userProfile = profileStore.load(),
-            isDarkTheme = alertPrefs.isDarkTheme()
+            isDarkTheme = alertPrefs.isDarkTheme(),
+            dwellStatus = StationaryTracker.loadCurrentDwell(application),
+            pinnedDwellSpots = StationaryTracker.loadPinnedSpots(application)
         )
     )
     val uiState: StateFlow<AirUiState> = _uiState.asStateFlow()
@@ -232,11 +239,11 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncBackgroundMonitor(context: Context) {
         // Always stop the permanent silent foreground status notification;
-        // rely on silent WorkManager + foreground 30s checks so notifications appear ONLY on air/temp changes!
+        // keep periodic background checks active whenever notification permission is granted
+        // so important app update alerts arrive even when air popups are muted.
         AirMonitorService.stop(context)
         AirMonitorService.cancelStatusNotification(context)
-        val s = _uiState.value.alertSettings
-        if (s.popupsEnabled && VeloNotificationHelper.hasNotificationPermission(context)) {
+        if (VeloNotificationHelper.hasNotificationPermission(context)) {
             VeloNotificationHelper.schedulePeriodicChecks(context)
         } else {
             VeloNotificationHelper.cancelPeriodicChecks(context)
@@ -276,6 +283,7 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 tick++
                 if (isAppInForeground.value && !_uiState.value.isLoading && !_uiState.value.isRefreshing) {
                     loadStations(isManualRefresh = true)
+                    updateStationaryFromCurrentCoords()
                 }
                 if (isAppInForeground.value && tick % 10 == 0) {
                     checkForAppUpdate(userInitiated = false)
@@ -667,12 +675,21 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 alertPrefs.saveSelectedCity("ჩემი ლოკაცია")
             }
 
+            val dwell = StationaryTracker.recordLocation(
+                context = getApplication(),
+                lat = lat,
+                lon = lon,
+                addressKa = resolvedAddress.orEmpty().ifBlank { gpsStation?.addressKa.orEmpty() }
+            )
+            emitDwellReminderIfDue(dwell)
+
             _uiState.update { current ->
                 current.copy(
                     userLatLon = coords,
                     userLocationStation = gpsStation ?: current.userLocationStation,
                     selectedCity = if (shouldSwitch) "ჩემი ლოკაცია" else current.selectedCity,
-                    selectedStationCode = if (shouldSwitch) "GPS" else current.selectedStationCode
+                    selectedStationCode = if (shouldSwitch) "GPS" else current.selectedStationCode,
+                    dwellStatus = dwell
                 )
             }
 
@@ -680,6 +697,58 @@ class AirViewModel(application: Application) : AndroidViewModel(application) {
                 fetchWeatherAndCheckAlerts(gpsStation)
             }
         }
+    }
+
+    private fun updateStationaryFromCurrentCoords() {
+        val coords = _uiState.value.userLatLon ?: return
+        val addr = _uiState.value.userLocationStation?.addressKa
+            ?: _uiState.value.selectedStation?.addressKa
+            ?: ""
+        val dwell = StationaryTracker.recordLocation(
+            context = getApplication(),
+            lat = coords.first,
+            lon = coords.second,
+            addressKa = addr
+        )
+        _uiState.update { it.copy(dwellStatus = dwell) }
+        emitDwellReminderIfDue(dwell)
+    }
+
+    private fun emitDwellReminderIfDue(dwell: DwellStatus) {
+        val due = dwell.dueReminderMinutes ?: return
+        val settings = _uiState.value.alertSettings
+        if (!settings.popupsEnabled) return
+        val dwellText = StationaryTracker.formatDwellDurationKa(due.toLong())
+        val alert = ChangeAlert(
+            id = "stationary_${due}",
+            titleKa = "⏱️ $dwellText ერთ ადგილას იმყოფებით",
+            messageKa = dwell.addressKa,
+            adviceKa = "შეგიძლიათ მონიშნოთ ეს ადგილი რუკაზე (📌) ან შეისვენოთ სუფთა ჰაერზე.",
+            severity = AlertSeverity.INFO,
+            emoji = "⏱️"
+        )
+        _uiState.update { it.copy(activeAlertPopup = alert) }
+        AlertSoundManager.play(getApplication(), settings.soundPreset)
+    }
+
+    fun pinCurrentDwellSpot() {
+        val st = _uiState.value
+        val dwell = st.dwellStatus ?: return
+        val lat = st.userLatLon?.first ?: dwell.anchorLat
+        val lon = st.userLatLon?.second ?: dwell.anchorLon
+        val updated = StationaryTracker.pinCurrentSpot(
+            context = getApplication(),
+            lat = lat,
+            lon = lon,
+            labelKa = dwell.addressKa,
+            durationMin = dwell.dwellMinutes
+        )
+        _uiState.update { it.copy(pinnedDwellSpots = updated) }
+    }
+
+    fun removePinnedDwellSpot(id: String) {
+        val updated = StationaryTracker.removePinnedSpot(getApplication(), id)
+        _uiState.update { it.copy(pinnedDwellSpots = updated) }
     }
 
     fun logCurrentActivity(typeKa: String) {

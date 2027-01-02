@@ -39,7 +39,7 @@ class BackgroundCheckReceiver : BroadcastReceiver() {
             return
         }
 
-        if (!settings.popupsEnabled || !VeloNotificationHelper.hasNotificationPermission(appCtx)) {
+        if (!VeloNotificationHelper.hasNotificationPermission(appCtx)) {
             VeloNotificationHelper.cancelBackgroundAlarm(appCtx)
             return
         }

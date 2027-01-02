@@ -1,6 +1,7 @@
 package ge.veloair.app
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -101,15 +102,35 @@ import ge.veloair.app.ui.theme.VeloAirTheme
 import ge.veloair.app.ui.theme.VeloColors
 
 class MainActivity : ComponentActivity() {
+    private val openUpdateSignal = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(VeloNotificationHelper.EXTRA_OPEN_UPDATE_DIALOG, false) == true) {
+            openUpdateSignal.value = true
+        }
         enableEdgeToEdge()
         setContent {
             val vm: AirViewModel = viewModel()
             val state by vm.uiState.collectAsStateWithLifecycle()
+            val shouldOpenUpdate by openUpdateSignal
+            LaunchedEffect(shouldOpenUpdate) {
+                if (shouldOpenUpdate) {
+                    openUpdateSignal.value = false
+                    vm.checkForAppUpdate(userInitiated = true)
+                }
+            }
             VeloAirTheme(darkTheme = state.isDarkTheme) {
                 VeloAirApp(vm = vm)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(VeloNotificationHelper.EXTRA_OPEN_UPDATE_DIALOG, false)) {
+            openUpdateSignal.value = true
         }
     }
 }
@@ -565,6 +586,8 @@ fun VeloAirApp(vm: AirViewModel = viewModel()) {
                                     autoFocusBusSearch = state.focusMapBusSearch,
                                     onConsumedBusSearchFocus = vm::clearMapBusSearchFocus,
                                     onRequestMyLocation = { requestOrOpenLocation() },
+                                    onPinDwellSpot = vm::pinCurrentDwellSpot,
+                                    onRemovePinnedSpot = vm::removePinnedDwellSpot,
                                     modifier = contentModifier
                                 )
 

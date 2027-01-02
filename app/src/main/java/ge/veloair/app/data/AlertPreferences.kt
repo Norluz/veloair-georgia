@@ -88,7 +88,7 @@ class AlertPreferences(context: Context) {
 
     fun shouldCheckUpdateInBackground(nowMs: Long = System.currentTimeMillis()): Boolean {
         val last = prefs.getLong(KEY_LAST_BG_UPDATE_CHECK_MS, 0L)
-        return (nowMs - last) >= 10L * 60L * 1000L
+        return (nowMs - last) >= 5L * 60L * 1000L
     }
 
     fun markBackgroundUpdateChecked(nowMs: Long = System.currentTimeMillis()) {
