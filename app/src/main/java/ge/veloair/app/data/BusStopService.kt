@@ -51,7 +51,10 @@ data class LiveBusVehicle(
     val nextStopId: String = "",
     val routeStopIndex: Int = -1,
     val stopsAway: Int? = null,
-    val routeDistanceToStopM: Int? = null
+    val routeDistanceToStopM: Int? = null,
+    val vehicleId: String = "",
+    val hasHeading: Boolean = false,
+    val isActiveInTrip: Boolean = true
 )
 
 data class RouteDirectionBundle(
@@ -270,7 +273,7 @@ object BusStopService {
                 .get()
                 .header("X-Api-Key", TTC_API_KEY)
                 .header("Accept", "application/json")
-                .header("User-Agent", "ihaeri/4.6.0 (Android)")
+                .header("User-Agent", "ihaeri/4.7.0 (Android)")
             if (noCache) {
                 builder
                     .header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -524,8 +527,12 @@ object BusStopService {
                 noCache = true
             )
             var matched = if (!arrWithRouteRaw.isNullOrBlank()) {
-                parseTtcArrivalTimesJson(arrWithRouteRaw)
+                val allForRoute = parseTtcArrivalTimesJson(arrWithRouteRaw)
                     .filter { it.shortName.equals(route.shortName, ignoreCase = true) }
+                val exactDir = allForRoute.filter { it.patternSuffix == suffix || it.patternSuffix.isBlank() }
+                (if (exactDir.isNotEmpty()) exactDir else allForRoute).map {
+                    if (it.patternSuffix.isBlank()) it.copy(patternSuffix = suffix) else it
+                }
             } else {
                 emptyList()
             }
@@ -535,8 +542,12 @@ object BusStopService {
                     noCache = true
                 )
                 if (!arrAllRaw.isNullOrBlank()) {
-                    matched = parseTtcArrivalTimesJson(arrAllRaw)
+                    val allForRoute = parseTtcArrivalTimesJson(arrAllRaw)
                         .filter { it.shortName.equals(route.shortName, ignoreCase = true) }
+                    val exactDir = allForRoute.filter { it.patternSuffix == suffix || it.patternSuffix.isBlank() }
+                    matched = (if (exactDir.isNotEmpty()) exactDir else allForRoute).map {
+                        if (it.patternSuffix.isBlank()) it.copy(patternSuffix = suffix) else it
+                    }
                 }
             }
             directions.add(
@@ -577,6 +588,33 @@ object BusStopService {
         parsed
     }
 
+    internal fun parseTtcV3PolylineJson(
+        jsonStr: String,
+        patternSuffix: String = ""
+    ): List<Pair<Double, Double>> {
+        val root = runCatching { JSONObject(jsonStr) }.getOrNull() ?: return emptyList()
+        var encoded = ""
+        if (patternSuffix.isNotBlank()) {
+            encoded = root.optJSONObject(patternSuffix)?.optString("encodedValue", "").orEmpty()
+        }
+        if (encoded.isBlank()) {
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val child = root.optJSONObject(k) ?: continue
+                val candidate = child.optString("encodedValue", "")
+                if (candidate.isNotBlank()) {
+                    encoded = candidate
+                    break
+                }
+            }
+        }
+        if (encoded.isBlank()) {
+            encoded = root.optString("encodedValue", "")
+        }
+        return if (encoded.isNotBlank()) decodeEncodedPolyline(encoded) else emptyList()
+    }
+
     suspend fun fetchRouteDirectionBundle(
         shortName: String,
         isMinibus: Boolean,
@@ -603,31 +641,32 @@ object BusStopService {
         )
         val stops = if (!stopsRaw.isNullOrBlank()) parseTtcStopsJson(stopsRaw) else emptyList()
 
-        val primaryForward = !activeSuffix.startsWith("1")
-        fun fetchDecodedPolyline(forward: Boolean): List<Pair<Double, Double>> {
-            val polyRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/polyline?forward=$forward") ?: return emptyList()
-            val encoded = runCatching { JSONObject(polyRaw).optString("encodedValue", "") }.getOrDefault("")
-            return if (encoded.isNotBlank()) decodeEncodedPolyline(encoded) else emptyList()
+        // Prefer official TTC v3 exact-pattern polyline endpoint
+        var poly = executeTtcGet(
+            "$TTC_V3_BASE_URL/routes/${route.id}/polylines?patternSuffixes=$activeSuffix"
+        )?.let { parseTtcV3PolylineJson(it, activeSuffix) }.orEmpty()
+
+        // Fallback to corrected v2 forward mapping (1:01 -> true, 0:01 -> false)
+        if (poly.isEmpty()) {
+            val primaryForward = activeSuffix.startsWith("1")
+            fun fetchDecodedV2(forward: Boolean): List<Pair<Double, Double>> {
+                val polyRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/polyline?forward=$forward") ?: return emptyList()
+                return parseTtcV3PolylineJson(polyRaw, activeSuffix)
+            }
+            poly = fetchDecodedV2(primaryForward).ifEmpty { fetchDecodedV2(!primaryForward) }
         }
 
-        var poly = fetchDecodedPolyline(primaryForward)
         if (stops.size >= 2 && poly.size >= 2) {
             val firstStop = stops.first()
             val lastStop = stops.last()
-            val dStartToFirst = AirInterpolator.haversineKm(poly.first().first, poly.first().second, firstStop.lat, firstStop.lon)
-            val dStartToLast = AirInterpolator.haversineKm(poly.first().first, poly.first().second, lastStop.lat, lastStop.lon)
-            if (dStartToLast < dStartToFirst) {
-                val altPoly = fetchDecodedPolyline(!primaryForward)
-                if (altPoly.size >= 2) {
-                    val altStartToFirst = AirInterpolator.haversineKm(altPoly.first().first, altPoly.first().second, firstStop.lat, firstStop.lon)
-                    val altStartToLast = AirInterpolator.haversineKm(altPoly.first().first, altPoly.first().second, lastStop.lat, lastStop.lon)
-                    poly = if (altStartToFirst <= altStartToLast) altPoly else poly.reversed()
-                } else {
+            val isLoop = firstStop.stopId == lastStop.stopId
+            if (!isLoop) {
+                val dStartToFirst = AirInterpolator.haversineKm(poly.first().first, poly.first().second, firstStop.lat, firstStop.lon)
+                val dStartToLast = AirInterpolator.haversineKm(poly.first().first, poly.first().second, lastStop.lat, lastStop.lon)
+                if (dStartToLast < dStartToFirst) {
                     poly = poly.reversed()
                 }
             }
-        } else if (poly.isEmpty()) {
-            poly = fetchDecodedPolyline(!primaryForward)
         }
 
         val originName = stops.firstOrNull()?.nameKa.orEmpty()
@@ -660,33 +699,42 @@ object BusStopService {
         } ?: return@withContext emptyList()
 
         val allStops = loadAllTtcStops()
-        val primaryForward = !arrival.patternSuffix.startsWith("1")
+        val suffix = arrival.patternSuffix.trim()
+
+        // Official TTC v3 exact-pattern positions endpoint: NEVER mix opposite directions!
+        if (suffix.isNotBlank()) {
+            val v3Raw = executeTtcGet(
+                "$TTC_V3_BASE_URL/routes/${route.id}/positions?patternSuffixes=$suffix",
+                noCache = true
+            )
+            if (v3Raw != null) {
+                return@withContext parseTtcPositionsJson(
+                    jsonStr = v3Raw,
+                    arrival = arrival,
+                    allStops = allStops,
+                    targetStop = targetStop,
+                    routeStops = routeStops,
+                    patternSuffix = suffix
+                )
+            }
+        }
+
+        // Fallback to corrected v2 mapping (1:01 -> forward=true, 0:01 -> forward=false)
+        val primaryForward = suffix.startsWith("1")
         val primaryRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/positions?forward=$primaryForward", noCache = true)
         val primaryVehicles = if (!primaryRaw.isNullOrBlank()) {
-            parseTtcPositionsJson(primaryRaw, arrival, allStops, targetStop, routeStops)
+            parseTtcPositionsJson(primaryRaw, arrival, allStops, targetStop, routeStops, patternSuffix = suffix)
         } else {
             emptyList()
         }
-
-        val primaryHasApproaching = primaryVehicles.any { it.stopsAway != null && it.stopsAway >= 0 }
-        val needAlt = primaryVehicles.isEmpty() || (routeStops.isNotEmpty() && !primaryHasApproaching)
-        if (!needAlt) return@withContext primaryVehicles
+        if (primaryVehicles.isNotEmpty() || suffix.isNotBlank()) return@withContext primaryVehicles
 
         val altRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/positions?forward=${!primaryForward}", noCache = true)
-        val altVehicles = if (!altRaw.isNullOrBlank()) {
-            parseTtcPositionsJson(altRaw, arrival, allStops, targetStop, routeStops)
+        if (!altRaw.isNullOrBlank()) {
+            parseTtcPositionsJson(altRaw, arrival, allStops, targetStop, routeStops, patternSuffix = suffix)
         } else {
             emptyList()
         }
-        if (primaryVehicles.isEmpty()) return@withContext altVehicles
-        if (altVehicles.isEmpty()) return@withContext primaryVehicles
-
-        val altHasApproaching = altVehicles.any { it.stopsAway != null && it.stopsAway >= 0 }
-        if (altHasApproaching && !primaryHasApproaching) return@withContext altVehicles
-
-        val primaryMatches = primaryVehicles.count { it.routeStopIndex >= 0 }
-        val altMatches = altVehicles.count { it.routeStopIndex >= 0 }
-        if (altMatches > primaryMatches) altVehicles else primaryVehicles
     }
 
     suspend fun fetchRoutePolyline(arrival: LiveBusArrival): List<Pair<Double, Double>> = withContext(Dispatchers.IO) {
@@ -698,15 +746,21 @@ object BusStopService {
             it.shortName.equals(arrival.shortName, ignoreCase = true)
         } ?: return@withContext emptyList()
 
-        val primaryForward = !arrival.patternSuffix.startsWith("1")
+        val suffix = arrival.patternSuffix.trim()
+        if (suffix.isNotBlank()) {
+            val v3Poly = executeTtcGet(
+                "$TTC_V3_BASE_URL/routes/${route.id}/polylines?patternSuffixes=$suffix"
+            )?.let { parseTtcV3PolylineJson(it, suffix) }.orEmpty()
+            if (v3Poly.isNotEmpty()) return@withContext v3Poly
+        }
+
+        val primaryForward = suffix.startsWith("1")
         val raw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/polyline?forward=$primaryForward")
             ?.takeIf { it.isNotBlank() }
             ?: executeTtcGet("$TTC_BASE_URL/routes/${route.id}/polyline?forward=${!primaryForward}")
             ?: return@withContext emptyList()
 
-        val encoded = runCatching { JSONObject(raw).optString("encodedValue", "") }.getOrDefault("")
-        if (encoded.isBlank()) return@withContext emptyList()
-        decodeEncodedPolyline(encoded)
+        parseTtcV3PolylineJson(raw, suffix)
     }
 
     internal fun decodeEncodedPolyline(encoded: String): List<Pair<Double, Double>> {
@@ -777,9 +831,29 @@ object BusStopService {
         arrival: LiveBusArrival,
         allStops: List<BusStopInfo>,
         targetStop: BusStopInfo,
-        routeStops: List<BusStopInfo> = emptyList()
+        routeStops: List<BusStopInfo> = emptyList(),
+        patternSuffix: String = ""
     ): List<LiveBusVehicle> {
-        val arr = runCatching { JSONArray(jsonStr) }.getOrNull() ?: return emptyList()
+        val trimmed = jsonStr.trim()
+        val arr: JSONArray = if (trimmed.startsWith("{")) {
+            val mapObj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return emptyList()
+            val bySuffix = if (patternSuffix.isNotBlank()) mapObj.optJSONArray(patternSuffix) else null
+            bySuffix ?: run {
+                val keys = mapObj.keys()
+                var firstArr: JSONArray? = null
+                while (keys.hasNext()) {
+                    val candidate = mapObj.optJSONArray(keys.next())
+                    if (candidate != null) {
+                        firstArr = candidate
+                        break
+                    }
+                }
+                firstArr ?: return emptyList()
+            }
+        } else {
+            runCatching { JSONArray(trimmed) }.getOrNull() ?: return emptyList()
+        }
+
         val stopsById = if (allStops.isNotEmpty()) allStops.associateBy { it.stopId } else emptyMap()
         val routeStopIndexById = if (routeStops.isNotEmpty()) {
             val map = HashMap<String, Int>(routeStops.size * 2)
@@ -817,8 +891,13 @@ object BusStopService {
             val lat = obj.optDouble("lat", Double.NaN)
             val lon = obj.optDouble("lon", Double.NaN)
             if (!SafeHttpClient.isValidGeoCoord(lat, lon)) continue
-            val heading = obj.optInt("heading", 0)
+
+            val vehicleId = if (obj.isNull("vehicleId")) "" else obj.optString("vehicleId").trim()
+            val headingRaw = if (obj.isNull("heading")) Double.NaN else obj.optDouble("heading", Double.NaN)
+            val hasHeading = !headingRaw.isNaN() && !headingRaw.isInfinite()
+            val heading = if (hasHeading) headingRaw.roundToInt() else 0
             val nextStopId = if (obj.isNull("nextStopId")) "" else obj.optString("nextStopId").trim()
+            val isActiveInTrip = nextStopId.isNotBlank() || hasHeading
 
             val vehStopIdx = if (routeStops.isNotEmpty()) {
                 val byId = if (nextStopId.isNotBlank()) {
@@ -827,11 +906,12 @@ object BusStopService {
                     null
                 }
                 byId ?: run {
+                    val maxSnapM = if (isActiveInTrip) 220.0 else 120.0
                     val nearest = routeStops.withIndex().minByOrNull { (_, s) ->
                         AirInterpolator.haversineKm(lat, lon, s.lat, s.lon) * 1000.0
                     }
                     if (nearest != null &&
-                        AirInterpolator.haversineKm(lat, lon, nearest.value.lat, nearest.value.lon) * 1000.0 <= 220.0
+                        AirInterpolator.haversineKm(lat, lon, nearest.value.lat, nearest.value.lon) * 1000.0 <= maxSnapM
                     ) {
                         nearest.index
                     } else {
@@ -886,7 +966,10 @@ object BusStopService {
                     nextStopId = nextStopId,
                     routeStopIndex = vehStopIdx,
                     stopsAway = stopsAway,
-                    routeDistanceToStopM = routeDistanceToStopM
+                    routeDistanceToStopM = routeDistanceToStopM,
+                    vehicleId = vehicleId,
+                    hasHeading = hasHeading,
+                    isActiveInTrip = isActiveInTrip
                 )
             )
         }
@@ -894,9 +977,10 @@ object BusStopService {
             compareBy<LiveBusVehicle>(
                 {
                     when {
-                        it.stopsAway != null && it.stopsAway >= 0 -> 0 // approaching first
-                        it.stopsAway == null -> 1                       // unknown stop index
-                        else -> 2                                       // already passed last
+                        it.isActiveInTrip && it.stopsAway != null && it.stopsAway >= 0 -> 0 // active approaching
+                        it.isActiveInTrip && it.stopsAway == null -> 1                       // active unknown idx
+                        it.isActiveInTrip -> 2                                               // active passed
+                        else -> 3                                                            // parked at terminus
                     }
                 },
                 { it.routeDistanceToStopM ?: it.distanceToUserStopM }

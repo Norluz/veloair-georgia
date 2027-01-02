@@ -623,4 +623,67 @@ class SecurityAndResilienceTest {
         val movedDistM = ge.veloair.app.data.AirInterpolator.haversineKm(41.7200, 44.7400, clamped.first, clamped.second) * 1000.0
         assertTrue("Expected advance clamped <= 86m, got $movedDistM", movedDistM in 80.0..86.0)
     }
+
+    @Test
+    fun ttcV3PositionsMapPolylinesAndParkedVehicleRankingWorkCorrectly() {
+        val stops = listOf(
+            ge.veloair.app.data.BusStopInfo("1:970", "ანა პოლიტკოვსკაიას ქ.", "970", 41.7220, 44.7030, isTtcOfficial = true),
+            ge.veloair.app.data.BusStopInfo("1:940", "ვაჟა-ფშაველას გამზ.", "940", 41.7260, 44.7300, isTtcOfficial = true),
+            ge.veloair.app.data.BusStopInfo("1:824", "ბარათაშვილის ქ.", "824", 41.6966, 44.8042, isTtcOfficial = true)
+        )
+        val arr326 = ge.veloair.app.data.LiveBusArrival(
+            shortName = "326",
+            colorHex = 0xFF00B38BL,
+            headsignKa = "ბარათაშვილის ქ.",
+            isMinibus = false,
+            realtime = true,
+            arrivalMinutes = 4,
+            scheduledMinutes = 5,
+            patternSuffix = "0:01"
+        )
+        // Live TTC v3 response format: parked vehicle is closer to user stop, active approaching vehicle is farther
+        val v3PosJson = """
+            {
+              "0:01": [
+                {"vehicleId":"1:3299","lat":41.6967,"lon":44.8041,"heading":null,"nextStopId":null},
+                {"vehicleId":"1:3329","lat":41.7258,"lon":44.7295,"heading":84.25,"nextStopId":"1:940"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = BusStopService.parseTtcPositionsJson(v3PosJson, arr326, stops, stops[2], stops, patternSuffix = "0:01")
+        assertEquals(2, parsed.size)
+        // Active in-trip vehicle MUST rank above parked terminus vehicle
+        assertEquals("1:3329", parsed[0].vehicleId)
+        assertTrue(parsed[0].isActiveInTrip)
+        assertTrue(parsed[0].hasHeading)
+        assertEquals(84, parsed[0].heading)
+        assertEquals("1:3299", parsed[1].vehicleId)
+        assertFalse(parsed[1].isActiveInTrip)
+        assertFalse(parsed[1].hasHeading)
+
+        // Official TTC v3 polyline map format
+        val v3PolyJson = """
+            {"0:01":{"encodedValue":"_p~iF~ps|U_ulLnnqC_mqNvxq`@","color":"00B38B"}}
+        """.trimIndent()
+        val poly = BusStopService.parseTtcV3PolylineJson(v3PolyJson, "0:01")
+        assertEquals(3, poly.size)
+        assertEquals(38.5, poly[0].first, 0.001)
+        assertEquals(-120.2, poly[0].second, 0.001)
+
+        // Real v3 326 route detail JSON containing BOTH directions (1:01 & 0:01)
+        val detail326 = """
+            {
+              "patterns": [
+                {"patternSuffix":"1:01","directionId":1,"firstStop":{"id":"1:824","name":"ნიკოლოზ ბარათაშვილის ქუჩა"},"lastStop":{"id":"1:970","name":"ანა პოლიტკოვსკაიას ქუჩა"},"headsign":"პოლიტკოვსკაიას ქ."},
+                {"patternSuffix":"0:01","directionId":0,"firstStop":{"id":"1:970","name":"ანა პოლიტკოვსკაიას ქუჩა"},"lastStop":{"id":"1:824","name":"ნიკოლოზ ბარათაშვილის ქუჩა"},"headsign":"ბარათაშვილის ქ."}
+              ]
+            }
+        """.trimIndent()
+        val pats = BusStopService.parseTtcRoutePatternsJson(detail326)
+        assertEquals(2, pats.size)
+        assertEquals("1:01", pats[0].first)
+        assertEquals("0:01", pats[1].first)
+        assertTrue(pats[0].second.contains("პოლიტკოვსკაიას"))
+        assertTrue(pats[1].second.contains("ბარათაშვილის"))
+    }
 }
