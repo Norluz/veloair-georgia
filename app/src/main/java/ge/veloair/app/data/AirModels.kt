@@ -23,8 +23,8 @@ enum class AqiLevel(
         rank = 1,
         labelKa = "ძალიან კარგი",
         shortKa = "ძალიან კარგი",
-        color = Color(0xFF35EEE6),
-        onColor = Color(0xFF042F2E),
+        color = Color(0xFF059669),
+        onColor = Color(0xFFFFFFFF),
         healthAdviceKa = "ჰაერის ხარისხი იდეალურია. ყველანაირი გარე აქტივობა და ინტენსიური სპორტი სრულიად უსაფრთხოა.",
         sensitiveAdviceKa = "მგრძნობიარე ჯგუფებისთვის (ბავშვები, ხანდაზმულები, ასთმის მქონე პირები) შეზღუდვა არ არსებობს."
     ),
@@ -32,7 +32,7 @@ enum class AqiLevel(
         rank = 2,
         labelKa = "კარგი",
         shortKa = "კარგი",
-        color = Color(0xFF29A884),
+        color = Color(0xFF16A34A),
         onColor = Color(0xFFFFFFFF),
         healthAdviceKa = "ჰაერის ხარისხი კარგია და დაბალი რისკის შემცველია. თავისუფლად შეგიძლიათ ისეირნოთ და ივარჯიშოთ გარეთ.",
         sensitiveAdviceKa = "განსაკუთრებით მგრძნობიარე პირებმა ყურადღება მიაქციონ სიმპტომებს ხანგრძლივი დატვირთვისას."
@@ -41,8 +41,8 @@ enum class AqiLevel(
         rank = 3,
         labelKa = "საშუალო",
         shortKa = "საშუალო",
-        color = Color(0xFFF0E641),
-        onColor = Color(0xFF1E293B),
+        color = Color(0xFFD97706),
+        onColor = Color(0xFFFFFFFF),
         healthAdviceKa = "ჰაერი ზომიერად დაბინძურებულია. უმეტესობისთვის მისაღებია, თუმცა ხანგრძლივი ინტენსიური ვარჯიში არასასურველია.",
         sensitiveAdviceKa = "მგრძნობიარე ჯგუფებმა შეამცირონ გარეთ ინტენსიური ფიზიკური აქტივობა."
     ),
@@ -50,7 +50,7 @@ enum class AqiLevel(
         rank = 4,
         labelKa = "ცუდი",
         shortKa = "ცუდი",
-        color = Color(0xFFFA504F),
+        color = Color(0xFFEA580C),
         onColor = Color(0xFFFFFFFF),
         healthAdviceKa = "დაბინძურების მაღალი დონეა. შეამცირეთ გარეთ ყოფნის დრო და მოერიდეთ ფიზიკურ დატვირთვას.",
         sensitiveAdviceKa = "მგრძნობიარე ჯგუფებმა მოერიდონ გარეთ გასვლას და დახურონ ფანჯრები პიკის საათებში."
@@ -59,7 +59,7 @@ enum class AqiLevel(
         rank = 5,
         labelKa = "ძალიან ცუდი",
         shortKa = "ძალიან ცუდი",
-        color = Color(0xFF960432),
+        color = Color(0xFFDC2626),
         onColor = Color(0xFFFFFFFF),
         healthAdviceKa = "ჯანმრთელობისთვის საშიში დონეა! მოერიდეთ გარეთ ფიზიკურ აქტივობას და დარჩით დახურულ სივრცეში.",
         sensitiveAdviceKa = "მგრძნობიარე ჯგუფებმა აუცილებლად თავი შეიკავონ გარეთ გასვლისგან და გამოიყენონ ჰაერის გამწმენდი."

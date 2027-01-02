@@ -15,9 +15,9 @@ enum class CrowdLevel(
     val labelKa: String,
     val colorHex: Long
 ) {
-    QUIET("🟢", "მშვიდი", 0xFF35EEE6),
-    MODERATE("🟡", "ზომიერი ხალხმრავლობა", 0xFFF0E641),
-    BUSY("🔴", "ხალხმრავალი / დატვირთული", 0xFFFA504F)
+    QUIET("🟢", "მშვიდი", 0xFF059669),
+    MODERATE("🟡", "ზომიერი ხალხმრავლობა", 0xFFD97706),
+    BUSY("🔴", "ხალხმრავალი / დატვირთული", 0xFFDC2626)
 }
 
 enum class LiveUserActivity(val code: String, val emoji: String, val labelKa: String) {

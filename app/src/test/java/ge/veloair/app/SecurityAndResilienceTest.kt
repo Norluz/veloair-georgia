@@ -10,6 +10,7 @@ import ge.veloair.app.data.HourlyPoint
 import ge.veloair.app.data.LiveCrowdRadar
 import ge.veloair.app.data.PollutantReading
 import ge.veloair.app.data.PollutantType
+import ge.veloair.app.data.RouteNavigator
 import ge.veloair.app.data.SafeHttpClient
 import ge.veloair.app.data.StationData
 import ge.veloair.app.data.UserContextAdvisor
@@ -324,5 +325,28 @@ class SecurityAndResilienceTest {
             sameLocation = false
         )
         assertTrue(noFalseAlerts.isEmpty())
+    }
+
+    @Test
+    fun routeNavigatorManeuversBearingAndHighContrastColors() {
+        val left = RouteNavigator.formatManeuverKa("turn", "left")
+        val right = RouteNavigator.formatManeuverKa("turn", "right")
+        val round = RouteNavigator.formatManeuverKa("roundabout", "")
+        val arrive = RouteNavigator.formatManeuverKa("arrive", "")
+        val depart = RouteNavigator.formatManeuverKa("depart", "")
+        assertTrue(left.second.contains("მარცხნივ"))
+        assertTrue(right.second.contains("მარჯვნივ"))
+        assertTrue(round.second.contains("წრიულ"))
+        assertTrue(arrive.second.contains("მიხვედით"))
+        assertTrue(depart.first.isNotBlank() && depart.second.isNotBlank())
+
+        val north = RouteNavigator.bearingDegrees(41.7, 44.8, 41.8, 44.8)
+        val east = RouteNavigator.bearingDegrees(41.7, 44.8, 41.7, 44.9)
+        assertTrue(north < 5f || north > 355f)
+        assertTrue(east in 85f..95f)
+
+        // Ensure old low-contrast neon dark-theme colors are replaced
+        assertFalse(AqiLevel.GOOD.color == androidx.compose.ui.graphics.Color(0xFF35EEE6))
+        assertFalse(AqiLevel.MODERATE.color == androidx.compose.ui.graphics.Color(0xFFF0E641))
     }
 }

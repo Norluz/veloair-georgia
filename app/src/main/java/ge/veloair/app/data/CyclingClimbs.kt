@@ -3,10 +3,10 @@ package ge.veloair.app.data
 import androidx.compose.ui.graphics.Color
 
 enum class ClimbDifficulty(val labelKa: String, val color: Color) {
-    EASY("მსუბუქი", Color(0xFF35EEE6)),
-    MODERATE("საშუალო", Color(0xFF29A884)),
-    HARD("რთული", Color(0xFFF0E641)),
-    EXTREME("ექსტრემალური", Color(0xFFFA504F))
+    EASY("მსუბუქი", Color(0xFF059669)),
+    MODERATE("საშუალო", Color(0xFF0284C7)),
+    HARD("რთული", Color(0xFFD97706)),
+    EXTREME("ექსტრემალური", Color(0xFFDC2626))
 }
 
 data class CyclingClimb(
