@@ -546,5 +546,38 @@ class SecurityAndResilienceTest {
         assertEquals(2, patterns.size)
         assertEquals("0:01", patterns[0].first)
         assertEquals("ბარათაშვილის ქ.", patterns[1].second)
+
+        // Verify GPS-fused ETA corrects lagging TTC timers for fast minibuses (e.g. #401)
+        val fusedClose = BusStopService.computeFusedEtaSeconds(
+            ttcRemainingSec = 200L,
+            vehicleDistanceM = 250,
+            isMinibus = true,
+            isApproaching = true
+        )
+        assertTrue("Expected GPS ETA < 70s, got $fusedClose", fusedClose < 70L)
+
+        val fusedFar = BusStopService.computeFusedEtaSeconds(
+            ttcRemainingSec = 200L,
+            vehicleDistanceM = 1500,
+            isMinibus = true,
+            isApproaching = true
+        )
+        assertEquals(200L, fusedFar)
+
+        val fusedAway = BusStopService.computeFusedEtaSeconds(
+            ttcRemainingSec = 200L,
+            vehicleDistanceM = 700,
+            isMinibus = true,
+            isApproaching = false
+        )
+        assertEquals(200L, fusedAway)
+
+        val urgentMinibus = BusStopService.formatHomeDepartureAdviceKa(
+            remainingSec = 50L,
+            walkDistanceM = 100,
+            isMinibus = true,
+            vehicleDistanceM = 250
+        )
+        assertTrue(urgentMinibus.contains("ახლოსაა"))
     }
 }

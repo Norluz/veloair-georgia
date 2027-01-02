@@ -909,10 +909,12 @@ fun MapScreen(
     var busFilterTab by remember { mutableIntStateOf(0) } // 0=ყველა, 1=ავტობუსი, 2=მიკროავტობუსი
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var arrivalTargets by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var lastArrivalApiMinutes by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var trackedArrival by remember { mutableStateOf<LiveBusArrival?>(null) }
     var liveTrackedVehicles by remember { mutableStateOf<List<LiveBusVehicle>>(emptyList()) }
     var animatedLiveVehicles by remember { mutableStateOf<List<LiveBusVehicle>>(emptyList()) }
     var trackedRoutePolyline by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
+    var isVehicleApproaching by remember { mutableStateOf(true) }
     var isTrackingBusOnMap by remember { mutableStateOf(false) }
     var autoFollowLiveBus by remember { mutableStateOf(true) }
     var isLoadingLiveVehicles by remember { mutableStateOf(false) }
@@ -977,15 +979,35 @@ fun MapScreen(
 
     fun mergeArrivalTargets(stop: BusStopInfo, nowMs: Long) {
         val next = arrivalTargets.toMutableMap()
+        val nextMins = lastArrivalApiMinutes.toMutableMap()
         stop.arrivals.forEach { a ->
             val k = arrivalKey(stop.stopId, a)
-            val freshTarget = nowMs + a.arrivalMinutes * 60_000L
-            val existing = next[k]
-            if (existing == null || kotlin.math.abs(existing - freshTarget) > 65_000L) {
-                next[k] = freshTarget
+            val prevMin = nextMins[k]
+            // Bias realtime target 15s early since TTC integer minutes round up (prevents missing fast minibuses!)
+            val freshTarget = if (a.realtime && a.arrivalMinutes >= 1) {
+                nowMs + (a.arrivalMinutes * 60_000L) - 15_000L
+            } else if (a.realtime && a.arrivalMinutes == 0) {
+                nowMs + 10_000L
+            } else {
+                nowMs + a.arrivalMinutes * 60_000L
             }
+            val existing = next[k]
+            next[k] = when {
+                existing == null -> freshTarget
+                prevMin != null && a.arrivalMinutes < prevMin -> {
+                    // Instant snap down when TTC decrements a minute (fixes 401 lag!)
+                    minOf(existing, nowMs + a.arrivalMinutes * 60_000L)
+                }
+                prevMin != null && a.arrivalMinutes > prevMin -> freshTarget
+                else -> {
+                    val floorMs = nowMs + ((a.arrivalMinutes - 1).coerceAtLeast(0) * 60_000L)
+                    maxOf(existing, floorMs)
+                }
+            }
+            nextMins[k] = a.arrivalMinutes
         }
         arrivalTargets = next
+        lastArrivalApiMinutes = nextMins
     }
 
     fun frameBusAndStop(vehicle: LiveBusVehicle, stop: BusStopInfo) {
@@ -1057,16 +1079,17 @@ fun MapScreen(
         BusStopService.loadAllTtcRoutes()
     }
 
-    // Live 1-second countdown ticker + 15-second TTC auto-refresh when stop board is open
-    LaunchedEffect(focusedBusStop?.stopId) {
+    // Live 1-second countdown ticker + ultra-fast TTC auto-refresh (5s while tracking, 10s on board)
+    LaunchedEffect(focusedBusStop?.stopId, isTrackingBusOnMap) {
         val activeStopId = focusedBusStop?.stopId ?: return@LaunchedEffect
         var tick = 0
+        val refreshPeriod = if (isTrackingBusOnMap) 5 else 10
         while (focusedBusStop?.stopId == activeStopId) {
             delay(1000L)
             nowEpochMs = System.currentTimeMillis()
             tick++
             val currentStop = focusedBusStop
-            if (tick % 15 == 0 && currentStop != null && currentStop.isTtcOfficial) {
+            if (tick % refreshPeriod == 0 && currentStop != null && currentStop.isTtcOfficial) {
                 val refreshed = BusStopService.fetchLiveArrivalsForStop(currentStop)
                 if (focusedBusStop?.stopId == activeStopId) {
                     val now = System.currentTimeMillis()
@@ -1081,7 +1104,7 @@ fun MapScreen(
         }
     }
 
-    // Continuous live GPS tracking (4s when map tracking mode is active) + smooth road gliding + polyline
+    // Continuous ultra-low-latency GPS tracking (2s while map tracking!) + tight 600ms gliding + polyline
     LaunchedEffect(focusedBusStop?.stopId, trackedArrival?.shortName, trackedArrival?.patternSuffix, isTrackingBusOnMap) {
         val stop = focusedBusStop
         val arr = trackedArrival
@@ -1102,6 +1125,7 @@ fun MapScreen(
         }
 
         var didInitialFrame = false
+        var prevClosestDistM: Int? = null
         while (focusedBusStop?.stopId == stop.stopId && trackedArrival?.shortName == arr.shortName) {
             isLoadingLiveVehicles = liveTrackedVehicles.isEmpty()
             val fresh = BusStopService.fetchLiveVehiclePositions(arr, stop)
@@ -1112,6 +1136,13 @@ fun MapScreen(
                 isLoadingLiveVehicles = false
 
                 if (newClosest != null) {
+                    if (prevClosestDistM != null) {
+                        isVehicleApproaching = newClosest.distanceToUserStopM <= prevClosestDistM + 25
+                    } else {
+                        isVehicleApproaching = true
+                    }
+                    prevClosestDistM = newClosest.distanceToUserStopM
+
                     if (isTrackingBusOnMap && !didInitialFrame) {
                         didInitialFrame = true
                         animatedLiveVehicles = fresh
@@ -1119,8 +1150,8 @@ fun MapScreen(
                     } else if (prevClosest != null &&
                         AirInterpolator.haversineKm(prevClosest.lat, prevClosest.lon, newClosest.lat, newClosest.lon) < 1.5
                     ) {
-                        // Smooth 1-second 20-step gliding animation along street!
-                        val steps = 20
+                        // Tight 600ms 12-step gliding animation along street!
+                        val steps = 12
                         val startLat = prevClosest.lat
                         val startLon = prevClosest.lon
                         val dLat = newClosest.lat - startLat
@@ -1135,19 +1166,19 @@ fun MapScreen(
                             delay(50L)
                         }
                         if (isTrackingBusOnMap && autoFollowLiveBus) {
-                            animateCameraTo(newClosest.lat, newClosest.lon, zoom = null, durationMs = 450)
+                            animateCameraTo(newClosest.lat, newClosest.lon, zoom = null, durationMs = 350)
                         }
                     } else {
                         animatedLiveVehicles = fresh
                         if (isTrackingBusOnMap && autoFollowLiveBus) {
-                            animateCameraTo(newClosest.lat, newClosest.lon, zoom = null, durationMs = 450)
+                            animateCameraTo(newClosest.lat, newClosest.lon, zoom = null, durationMs = 350)
                         }
                     }
                 } else {
                     animatedLiveVehicles = emptyList()
                 }
             }
-            delay(if (isTrackingBusOnMap) 4_000L else 8_000L)
+            delay(if (isTrackingBusOnMap) 2_000L else 6_000L)
         }
     }
 
@@ -2812,13 +2843,25 @@ fun MapScreen(
                     ((targetMs - nowEpochMs) / 1000L).coerceAtLeast(0L)
                 }
                 val closestVehicle = liveTrackedVehicles.firstOrNull()
+                val fusedTrackedRemainingSec = if (activeTracked != null && trackedRemainingSec != null) {
+                    BusStopService.computeFusedEtaSeconds(
+                        ttcRemainingSec = trackedRemainingSec,
+                        vehicleDistanceM = closestVehicle?.distanceToUserStopM,
+                        isMinibus = activeTracked.isMinibus,
+                        isApproaching = isVehicleApproaching
+                    )
+                } else {
+                    trackedRemainingSec
+                }
+                val gpsCorrected = trackedRemainingSec != null && fusedTrackedRemainingSec != null &&
+                    fusedTrackedRemainingSec + 20L < trackedRemainingSec
                 val walkDistM = state.userLatLon?.let { (uLat, uLon) ->
                     (AirInterpolator.haversineKm(uLat, uLon, busStop.lat, busStop.lon) * 1000.0).roundToInt()
                 }
                 if (isTrackingBusOnMap && activeTracked != null) {
                     val tColor = Color(activeTracked.colorHex)
-                    val countdownText = if (trackedRemainingSec != null) {
-                        BusStopService.formatRemainingSecondsKa(trackedRemainingSec, activeTracked.realtime)
+                    val countdownText = if (fusedTrackedRemainingSec != null) {
+                        BusStopService.formatRemainingSecondsKa(fusedTrackedRemainingSec, activeTracked.realtime)
                     } else {
                         "..."
                     }
@@ -2907,9 +2950,14 @@ fun MapScreen(
                                     }
                                 }
                             }
-                            if (walkDistM != null && trackedRemainingSec != null && walkDistM in 10..2500) {
+                            if (walkDistM != null && fusedTrackedRemainingSec != null && walkDistM in 10..2500) {
                                 Text(
-                                    text = BusStopService.formatHomeDepartureAdviceKa(trackedRemainingSec, walkDistM),
+                                    text = BusStopService.formatHomeDepartureAdviceKa(
+                                        remainingSec = fusedTrackedRemainingSec,
+                                        walkDistanceM = walkDistM,
+                                        isMinibus = activeTracked.isMinibus,
+                                        vehicleDistanceM = closestVehicle?.distanceToUserStopM
+                                    ) + if (gpsCorrected) " • ⚡ GPS" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color(0xFF059669)
@@ -3163,11 +3211,16 @@ fun MapScreen(
                                             }
                                         }
                                     }
-                                    if (walkDistM != null && trackedRemainingSec != null && walkDistM in 10..2500) {
+                                    if (walkDistM != null && fusedTrackedRemainingSec != null && walkDistM in 10..2500) {
                                         Text(
-                                            text = BusStopService.formatHomeDepartureAdviceKa(trackedRemainingSec, walkDistM),
+                                            text = BusStopService.formatHomeDepartureAdviceKa(
+                                                remainingSec = fusedTrackedRemainingSec,
+                                                walkDistanceM = walkDistM,
+                                                isMinibus = activeTracked.isMinibus,
+                                                vehicleDistanceM = closestVehicle?.distanceToUserStopM
+                                            ) + if (gpsCorrected) " • ⚡ GPS" else "",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (trackedRemainingSec - ((walkDistM / 75.0).roundToInt().coerceAtLeast(1) * 60L) - 60L <= 60L) {
+                                            color = if (fusedTrackedRemainingSec - ((walkDistM / 75.0).roundToInt().coerceAtLeast(1) * 60L) - 60L <= 60L) {
                                                 Color(0xFF059669)
                                             } else {
                                                 VeloColors.TextSecondary

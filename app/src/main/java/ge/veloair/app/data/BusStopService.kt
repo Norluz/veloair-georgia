@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.LinkedHashMap
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 data class BusRouteInfo(
     val ref: String,
@@ -149,13 +150,35 @@ object BusStopService {
         return formatRemainingSecondsKa(remainingSec, isRealtime)
     }
 
+    fun computeFusedEtaSeconds(
+        ttcRemainingSec: Long,
+        vehicleDistanceM: Int?,
+        isMinibus: Boolean,
+        isApproaching: Boolean
+    ): Long {
+        val safeTtc = ttcRemainingSec.coerceAtLeast(0L)
+        if (vehicleDistanceM == null || vehicleDistanceM < 0) return safeTtc
+        if (vehicleDistanceM <= 1100 && (isApproaching || vehicleDistanceM <= 450)) {
+            val roadDistM = vehicleDistanceM * 1.18
+            val speedMps = if (isMinibus) 7.5 else 5.6
+            val gpsEtaSec = (roadDistM / speedMps).roundToLong() + 12L
+            return minOf(safeTtc, gpsEtaSec).coerceAtLeast(0L)
+        }
+        return safeTtc
+    }
+
     fun formatHomeDepartureAdviceKa(
         remainingSec: Long,
-        walkDistanceM: Int
+        walkDistanceM: Int,
+        isMinibus: Boolean = false,
+        vehicleDistanceM: Int? = null
     ): String {
+        if (vehicleDistanceM != null && vehicleDistanceM in 1..320 && remainingSec <= 90L) {
+            return "⚡ ახლოსაა ($vehicleDistanceM მ) • სასწრაფოდ გადით!"
+        }
         val walkMin = (walkDistanceM / 75.0).roundToInt().coerceAtLeast(1)
         val walkSec = walkMin * 60L
-        val bufferSec = 60L
+        val bufferSec = if (isMinibus) 75L else 60L
         val leaveInSec = remainingSec - walkSec - bufferSec
         return when {
             leaveInSec <= 0L -> "🏃 გაჩერებამდე ~$walkMin წთ • ახლავე გადით სახლიდან!"
@@ -168,16 +191,26 @@ object BusStopService {
         }
     }
 
-    private fun executeTtcGet(url: String): String? {
+    private fun executeTtcGet(url: String, noCache: Boolean = false): String? {
         return runCatching {
-            val req = Request.Builder()
-                .url(url)
+            val finalUrl = if (noCache) {
+                val sep = if (url.contains('?')) "&" else "?"
+                "${url}${sep}_ts=${System.currentTimeMillis()}"
+            } else {
+                url
+            }
+            val builder = Request.Builder()
+                .url(finalUrl)
                 .get()
                 .header("X-Api-Key", TTC_API_KEY)
                 .header("Accept", "application/json")
-                .header("User-Agent", "ihaeri/4.2 (Android)")
-                .build()
-            SafeHttpClient.apiClient.newCall(req).execute().use { resp ->
+                .header("User-Agent", "ihaeri/4.4.2 (Android)")
+            if (noCache) {
+                builder
+                    .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                    .header("Pragma", "no-cache")
+            }
+            SafeHttpClient.apiClient.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 resp.body?.string()?.takeIf { it.length <= 4 * 1024 * 1024 }
             }
@@ -267,7 +300,7 @@ object BusStopService {
     suspend fun fetchLiveArrivalsForStop(stop: BusStopInfo): BusStopInfo = withContext(Dispatchers.IO) {
         if (stop.isTtcOfficial) {
             val url = "$TTC_BASE_URL/stops/${stop.stopId}/arrival-times?locale=ka&ignoreScheduledArrivalTimes=false"
-            val raw = executeTtcGet(url) ?: return@withContext stop
+            val raw = executeTtcGet(url, noCache = true) ?: return@withContext stop
             val arrivals = parseTtcArrivalTimesJson(raw)
             return@withContext stop.copy(
                 arrivals = arrivals,
@@ -421,7 +454,8 @@ object BusStopService {
             val nearestStop = closestPair.first.copy(distanceM = closestPair.second)
 
             val arrWithRouteRaw = executeTtcGet(
-                "$TTC_BASE_URL/stops/${nearestStop.stopId}/arrival-times?locale=ka&routeId=${route.id}&ignoreScheduledArrivalTimes=false"
+                "$TTC_BASE_URL/stops/${nearestStop.stopId}/arrival-times?locale=ka&routeId=${route.id}&ignoreScheduledArrivalTimes=false",
+                noCache = true
             )
             var matched = if (!arrWithRouteRaw.isNullOrBlank()) {
                 parseTtcArrivalTimesJson(arrWithRouteRaw)
@@ -431,7 +465,8 @@ object BusStopService {
             }
             if (matched.isEmpty()) {
                 val arrAllRaw = executeTtcGet(
-                    "$TTC_BASE_URL/stops/${nearestStop.stopId}/arrival-times?locale=ka&ignoreScheduledArrivalTimes=false"
+                    "$TTC_BASE_URL/stops/${nearestStop.stopId}/arrival-times?locale=ka&ignoreScheduledArrivalTimes=false",
+                    noCache = true
                 )
                 if (!arrAllRaw.isNullOrBlank()) {
                     matched = parseTtcArrivalTimesJson(arrAllRaw)
@@ -489,14 +524,14 @@ object BusStopService {
 
         val allStops = loadAllTtcStops()
         val primaryForward = !arrival.patternSuffix.startsWith("1")
-        val primaryRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/positions?forward=$primaryForward")
+        val primaryRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/positions?forward=$primaryForward", noCache = true)
         var vehicles = if (!primaryRaw.isNullOrBlank()) {
             parseTtcPositionsJson(primaryRaw, arrival, allStops, targetStop)
         } else {
             emptyList()
         }
         if (vehicles.isEmpty()) {
-            val altRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/positions?forward=${!primaryForward}")
+            val altRaw = executeTtcGet("$TTC_BASE_URL/routes/${route.id}/positions?forward=${!primaryForward}", noCache = true)
             if (!altRaw.isNullOrBlank()) {
                 vehicles = parseTtcPositionsJson(altRaw, arrival, allStops, targetStop)
             }
